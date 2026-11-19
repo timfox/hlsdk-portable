@@ -255,6 +255,12 @@ def configure(conf):
 		pass
 	else:
 		conf.env.append_unique('CXXFLAGS', ['-Wno-invalid-offsetof', '-fno-exceptions'])
+		if conf.env.DEST_OS == 'gamecube':
+			# Built with -fno-exceptions and nothing catches, so the DWARF unwind
+			# tables are never read; they cost ~200 KiB of the MEM1 image.
+			nounwind = ['-fno-asynchronous-unwind-tables', '-fno-unwind-tables']
+			conf.env.append_unique('CFLAGS', nounwind)
+			conf.env.append_unique('CXXFLAGS', nounwind)
 		conf.define('stricmp', 'strcasecmp', quote=False)
 		conf.define('strnicmp', 'strncasecmp', quote=False)
 		conf.define('_snprintf', 'snprintf', quote=False)
