@@ -303,7 +303,7 @@ void CLCSeagull::GullThink( void )
 #define LC_MAX_LINKS	736	// and 724
 #define LC_MAX_ROUTE	64
 
-enum { LCE_SPEAK, LCE_LOOKAT, LCE_FACE, LCE_MOVETO, LCE_GESTURE, LCE_FLEX, LCE_SEQUENCE, LCE_HINGE };
+enum { LCE_SPEAK, LCE_LOOKAT, LCE_FACE, LCE_MOVETO, LCE_GESTURE, LCE_FLEX, LCE_SEQUENCE, LCE_HINGE, LCE_BODY };
 
 typedef struct
 {
@@ -413,6 +413,8 @@ static lc_scene_t *LC_LoadScene( const char *file )
 			ev->type = LCE_SEQUENCE; // a whole-body animation: "seq_Name" or "seq_Name>seq_PostIdle:seconds"
 		else if( !strcmp( kind, "hinge" ) && sscanf( line, "%*s %f %f %63s", &t0, &t1, arg ) >= 3 )
 			ev->type = LCE_HINGE; // a hinged prop pushed open: "@x,y,z,degrees a second,stop angle"
+		else if( !strcmp( kind, "body" ) && sscanf( line, "%*s %f %f %f", &t0, &t1, &a ) >= 3 )
+			ev->type = LCE_BODY; // what he carries leaves his hand (the model's equipment batches)
 		else if( !strcmp( kind, "gesture" ))
 		{
 			float tg[8];
@@ -1110,6 +1112,9 @@ void CLCFisherman::RunScene( float interval )
 		case LCE_SEQUENCE:
 			if( !ev->started )
 				PlaySequence( ev, m_flSceneStart );
+			break;
+		case LCE_BODY:
+			pev->body = (int)ev->a;
 			break;
 		case LCE_HINGE:
 			if( !ev->started )
