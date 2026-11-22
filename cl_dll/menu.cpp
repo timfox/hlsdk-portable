@@ -204,6 +204,40 @@ int CHudMenu::Draw( float flTime )
 		g_iGCMenuLeft = px + (int)( DOD_HUD_PANEL_PAD * gsx + 0.5f );
 		g_iGCMenuBottom = py + ph - (int)( DOD_HUD_PANEL_PAD * gsy + 0.5f );
 	}
+	{
+		const float gsx = ScreenWidth / 640.0f, gsy = ScreenHeight / 480.0f;
+		const int glh = (int)( nFontHeight / gsy + 0.5f );
+		int lines = nlc, tw = 0, n = 0, k;
+		char lb[80];
+		const char *q = g_szMenuString;
+		DodRect pr;
+		int px, py, pw, ph;
+		if( lines > Dod_HudModalRows( glh )) lines = Dod_HudModalRows( glh );
+		for( ;; q++ )
+		{
+			if( *q == '\\' && q[1] ) { q++; continue; }
+			if( *q == '\n' || *q == 0 )
+			{
+				lb[n] = 0;
+				k = gHUD.DrawHudStringLen( lb );
+				if( k > tw ) tw = k;
+				n = 0;
+				if( *q == 0 ) break;
+			}
+			else if( n < (int)sizeof( lb ) - 1 ) lb[n++] = *q;
+		}
+		pr = Dod_HudMenuPanel( lines, (int)( tw / gsx + 0.5f ), glh );
+		px = (int)( pr.x * gsx + 0.5f ); py = (int)( pr.y * gsy + 0.5f );
+		pw = (int)( pr.w * gsx + 0.5f ); ph = (int)( pr.h * gsy + 0.5f );
+		gEngfuncs.pfnFillRGBABlend( px, py, pw, ph, 55, 43, 29, 235 );
+		gEngfuncs.pfnFillRGBABlend( px, py, pw, 1, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px, py + ph - 1, pw, 1, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px, py, 1, ph, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px + pw - 1, py, 1, ph, 175, 127, 1, 255 );
+		y = py + (int)( DOD_HUD_PANEL_PAD * gsy + 0.5f );
+		g_iGCMenuLeft = px + (int)( DOD_HUD_PANEL_PAD * gsx + 0.5f );
+		g_iGCMenuBottom = py + ph - (int)( DOD_HUD_PANEL_PAD * gsy + 0.5f );
+	}
 	menu_r		= 255;
 	menu_g		= 255;
 	menu_b		= 255;
