@@ -218,7 +218,7 @@ class CItemArmorVest : public CItem
 	void Precache( void )
 	{
 		PRECACHE_MODEL( "models/barney_vest.mdl" );
-		PRECACHE_SOUND( "items/gunpickup2.wav" );
+		PRECACHE_SOUND( "items/weaponpickup.wav" );
 	}
 	BOOL MyTouch( CBasePlayer *pPlayer )
 	{
@@ -228,7 +228,7 @@ class CItemArmorVest : public CItem
 			pPlayer->pev->armorvalue += 60;
 			pPlayer->pev->armorvalue = Q_min( pPlayer->pev->armorvalue, MAX_NORMAL_BATTERY );
 
-			EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/gunpickup2.wav", 1, ATTN_NORM );
+			EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/weaponpickup.wav", 1, ATTN_NORM );
 
 			MESSAGE_BEGIN( MSG_ONE, gmsgItemPickup, NULL, pPlayer->pev );
 				WRITE_STRING( STRING( pev->classname ) );
@@ -258,7 +258,7 @@ class CItemHelmet : public CItem
 	void Precache( void )
 	{
 		PRECACHE_MODEL( "models/barney_helmet.mdl" );
-		PRECACHE_SOUND( "items/gunpickup2.wav" );
+		PRECACHE_SOUND( "items/weaponpickup.wav" );
 	}
 	BOOL MyTouch( CBasePlayer *pPlayer )
 	{
@@ -268,7 +268,7 @@ class CItemHelmet : public CItem
 			pPlayer->pev->armorvalue += 40;
 			pPlayer->pev->armorvalue = Q_min( pPlayer->pev->armorvalue, MAX_NORMAL_BATTERY );
 
-			EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/gunpickup2.wav", 1, ATTN_NORM );
+			EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/weaponpickup.wav", 1, ATTN_NORM );
 
 			MESSAGE_BEGIN( MSG_ONE, gmsgItemPickup, NULL, pPlayer->pev );
 				WRITE_STRING( STRING( pev->classname ) );
@@ -303,7 +303,7 @@ class CItemBattery : public CItem
 			PRECACHE_SOUND( "items/smallmedkit1.wav" );
 		else
 #endif // MOBILE_HACKS
-			PRECACHE_SOUND( "items/gunpickup2.wav" );
+			PRECACHE_SOUND( "items/weaponpickup.wav" );
 	}
 	BOOL MyTouch( CBasePlayer *pPlayer )
 	{
@@ -330,7 +330,7 @@ class CItemBattery : public CItem
 				EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/smallmedkit1.wav", 1, ATTN_NORM );
 			else
 #endif // MOBILE_HACKS
-				EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/gunpickup2.wav", 1, ATTN_NORM );
+				EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/weaponpickup.wav", 1, ATTN_NORM );
 
 
 			MESSAGE_BEGIN( MSG_ONE, gmsgItemPickup, NULL, pPlayer->pev );
@@ -412,14 +412,14 @@ class CItemFlashlight : public CItem
 	void Precache( void )
 	{
 		PRECACHE_MODEL( "models/w_flashlight.mdl" );
-		PRECACHE_SOUND( "items/gunpickup2.wav" );
+		PRECACHE_SOUND( "items/weaponpickup.wav" );
 	}
 	BOOL MyTouch( CBasePlayer *pPlayer )
 	{
 		if( pPlayer->pev->weapons & ( 1 << WEAPON_FLASHLIGHT ) )
 			return FALSE;
 
-		EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/gunpickup2.wav", 1, ATTN_NORM );
+		EMIT_SOUND( pPlayer->edict(), CHAN_ITEM, "items/weaponpickup.wav", 1, ATTN_NORM );
 
 		pPlayer->pev->weapons |= ( 1 << WEAPON_FLASHLIGHT );
 		return TRUE;

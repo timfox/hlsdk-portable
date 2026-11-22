@@ -49,6 +49,8 @@ LINK_ENTITY_TO_CLASS( laser_spot, CLaserSpot )
 CLaserSpot *CLaserSpot::CreateSpot( void )
 {
 	CLaserSpot *pSpot = GetClassPtr( (CLaserSpot *)NULL );
+	if( !pSpot )
+		return NULL;	// no edict
 	pSpot->Spawn();
 
 	pSpot->pev->classname = MAKE_STRING( "laser_spot" );
@@ -105,6 +107,8 @@ LINK_ENTITY_TO_CLASS( rpg_rocket, CRpgRocket )
 CRpgRocket *CRpgRocket::CreateRpgRocket( Vector vecOrigin, Vector vecAngles, CBaseEntity *pOwner, CRpg *pLauncher )
 {
 	CRpgRocket *pRocket = GetClassPtr( (CRpgRocket *)NULL );
+	if( !pRocket )
+		return NULL;	// no edict
 
 	UTIL_SetOrigin( pRocket->pev, vecOrigin );
 	pRocket->pev->angles = vecAngles;

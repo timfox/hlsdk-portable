@@ -213,6 +213,8 @@ CBeam *CBeam::BeamCreate( const char *pSpriteName, int width )
 {
 	// Create a new entity with CBeam private data
 	CBeam *pBeam = GetClassPtr( (CBeam *)NULL );
+	if( !pBeam )
+		return NULL;	// no edict
 	pBeam->pev->classname = MAKE_STRING( "beam" );
 
 	pBeam->BeamInit( pSpriteName, width );
@@ -970,6 +972,8 @@ CLightning *CLightning::LightningCreate( const char *pSpriteName, int width )
 {
 	// Create a new entity with CLightning private data
 	CLightning *pBeam = GetClassPtr( (CLightning *)NULL );
+	if( !pBeam )
+		return NULL;	// no edict
 
 	pBeam->BeamInit( pSpriteName, width );
 	pBeam->pev->classname = MAKE_STRING( "env_beam" );
@@ -1288,6 +1292,8 @@ void CSprite::SpriteInit( const char *pSpriteName, const Vector &origin )
 CSprite *CSprite::SpriteCreate( const char *pSpriteName, const Vector &origin, BOOL animate )
 {
 	CSprite *pSprite = GetClassPtr( (CSprite *)NULL );
+	if( !pSprite )
+		return NULL;	// no edict
 	pSprite->SpriteInit( pSpriteName, origin );
 	pSprite->pev->classname = MAKE_STRING( "env_sprite" );
 	pSprite->pev->solid = SOLID_NOT;
@@ -1498,7 +1504,9 @@ CGib *CGibShooter::CreateGib( void )
 	if( CVAR_GET_FLOAT( "violence_hgibs" ) == 0 )
 		return NULL;
 
-	CGib *pGib = GetClassPtr( (CGib *)NULL );
+	CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+	if( !pGib )
+		return NULL;	// no edict
 	pGib->Spawn( "models/hgibs.mdl" );
 	pGib->m_bloodColor = BLOOD_COLOR_RED;
 
@@ -1619,7 +1627,9 @@ void CEnvShooter::Precache( void )
 
 CGib *CEnvShooter::CreateGib( void )
 {
-	CGib *pGib = GetClassPtr( (CGib *)NULL );
+	CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+	if( !pGib )
+		return NULL;	// no edict
 
 	pGib->Spawn( STRING( pev->model ) );
 
@@ -2562,6 +2572,8 @@ CWarpBall *CWarpBall::CreateWarpBall( const Vector &p_VecOrigin )
 {
 	// Create a new entity with CWarpball private data
 	CWarpBall *pWarpBall = GetClassPtr( (CWarpBall *)NULL );
+	if( !pWarpBall )
+		return NULL;	// no edict
 	pWarpBall->pev->classname = MAKE_STRING( "env_warpball" );
 
 	UTIL_SetOrigin( pWarpBall->pev, p_VecOrigin );

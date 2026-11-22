@@ -110,6 +110,9 @@ typedef struct engine_studio_api_s
 	void		( *StudioSetRenderamt )( int iRenderamt );
 	void		( *StudioSetCullState )( int iCull );
 	void		( *StudioRenderShadow )( int iSprite, float *p1, float *p2, float *p3, float *p4 );
+
+	// GameCube extension (xash3d-gc common/r_studioint.h): a sequence of a split model from its animation pack
+	void		*( *GCGetAnim )( void *phdr, void *submodel, void *pseqdesc );
 } engine_studio_api_t;
 
 typedef struct server_studio_api_s

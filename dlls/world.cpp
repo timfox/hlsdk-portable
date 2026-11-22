@@ -207,19 +207,15 @@ static void InitBodyQue( void )
 #if XASH_GAMECUBE
 	/* Lean diagnostic routes can omit corpse slots; the retail full-actor route
 	 * keeps the standard four body-queue edicts. */
-	if( !GC_FullActors() )
-	{
-		g_pBodyQueueHead = NULL;
-		return;
-	}
+	/* DoD keeps the four corpse edicts (dod-gc integrate_body_queue). */
 #endif
 	string_t istrClassname = MAKE_STRING( "bodyque" );
 
 	g_pBodyQueueHead = CREATE_NAMED_ENTITY( istrClassname );
 	entvars_t *pev = VARS( g_pBodyQueueHead );
 
-	// Reserve 3 more slots for dead bodies
-	for( int i = 0; i < 3; i++ )
+	// DoD keeps 2 corpses (edict budget): 1 more slot for dead bodies
+	for( int i = 0; i < 1; i++ )
 	{
 		pev->owner = CREATE_NAMED_ENTITY( istrClassname );
 		pev = VARS( pev->owner );
@@ -247,8 +243,10 @@ void CopyToBodyQue( entvars_t *pev )
 	pevHead->modelindex	= pev->modelindex;
 	pevHead->frame		= pev->frame;
 	pevHead->colormap	= pev->colormap;
-	pevHead->movetype	= MOVETYPE_TOSS;
-	pevHead->velocity	= pev->velocity;
+	pevHead->body		= pev->body;
+	pevHead->skin		= pev->skin;
+	pevHead->movetype	= MOVETYPE_NONE;
+	pevHead->velocity	= g_vecZero;
 	pevHead->flags		= 0;
 	pevHead->deadflag	= pev->deadflag;
 	pevHead->renderfx	= kRenderFxDeadPlayer;
@@ -262,7 +260,7 @@ void CopyToBodyQue( entvars_t *pev )
 	pevHead->sequence = pev->sequence;
 	pevHead->animtime = pev->animtime;
 
-	UTIL_SetOrigin( pevHead, pev->origin );
+	UTIL_SetOrigin( pevHead, pev->origin + Vector( 0, 0, 1.0f ) );
 	UTIL_SetSize( pevHead, pev->mins, pev->maxs );
 	g_pBodyQueueHead = pevHead->owner;
 }
@@ -508,6 +506,8 @@ void CWorld::Precache( void )
 #endif
 	{
 		pSoundEnt = GetClassPtr( ( CSoundEnt *)NULL );
+		if( !pSoundEnt )
+			return;	// no edict
 
 		if( pSoundEnt )
 		{

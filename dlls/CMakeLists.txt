@@ -112,6 +112,24 @@ set (SVDLL_SOURCES
 	dod_runtime.cpp
 	dod_grenade.cpp
 	dod_weapon.cpp
+	dod_bots.c
+	dod_bot.cpp
+	dod_film.c
+	dod_film_actor.cpp
+	dod_achievements.c
+	dod_grunts.c
+	dod_grunt.cpp
+	dod_mohaa.c
+	dod_mohaa_ents.cpp
+	ms_value.c
+	ms_compile.c
+	ms_vm.c
+	ms_builtins.c
+	dod_game.c
+	dod_weapons.c
+	dod_runtime.cpp
+	dod_grenade.cpp
+	dod_weapon.cpp
 	dod_game.c
 	dod_runtime.cpp
 	nihilanth.cpp

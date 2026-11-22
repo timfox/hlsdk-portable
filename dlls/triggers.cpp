@@ -27,6 +27,7 @@
 #include "saverestore.h"
 #include "trains.h"			// trigger_camera has train functionality
 #include "gamerules.h"
+#include "dod_mohaa_ents.h"
 
 #define	SF_TRIGGER_PUSH_START_OFF	2//spawnflag that makes trigger_push spawn turned OFF
 #define SF_TRIGGER_HURT_TARGETONCE	1// Only fire hurt target once
@@ -396,6 +397,8 @@ void CMultiManager::ManagerThink( void )
 CMultiManager *CMultiManager::Clone( void )
 {
 	CMultiManager *pMulti = GetClassPtr( (CMultiManager *)NULL );
+	if( !pMulti )
+		return NULL;	// no edict
 
 	edict_t *pEdict = pMulti->pev->pContainingEntity;
 	memcpy( pMulti->pev, pev, sizeof(*pev) );
@@ -895,6 +898,11 @@ void CBaseTrigger::HurtTouch( CBaseEntity *pOther )
 
 	if( ( pev->spawnflags & SF_TRIGGER_HURT_NO_CLIENTS ) && pOther->IsPlayer() )
 		return;
+	{
+		extern BOOL DodGC_TriggerHurtApplies( int spawnflags, CBaseEntity *pOther );
+		if( !DodGC_TriggerHurtApplies( pev->spawnflags, pOther ) )
+			return;	/* a DoD team zone that is not for this player's side */
+	}
 
 	// HACKHACK -- In multiplayer, players touch this based on packet receipt.
 	// So the players who send packets later aren't always hurt.  Keep track of
@@ -1139,6 +1147,7 @@ void CBaseTrigger::ActivateMultiTrigger( CBaseEntity *pActivator )
 		gpGlobals->found_secrets++;
 	}
 
+	DodGC_MohaaTrigger( edict(), pActivator ? pActivator->edict() : NULL );	/* parm.other is the activator */
 	if( !FStringNull( pev->noise ) )
 		EMIT_SOUND( ENT( pev ), CHAN_VOICE, STRING( pev->noise ), 1, ATTN_NORM );
 
@@ -1468,6 +1477,8 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	if( m_changeTarget )
 	{
 		CFireAndDie *pFireAndDie = GetClassPtr( (CFireAndDie *)NULL );
+		if( !pFireAndDie )
+			return;	// no edict
 		if( pFireAndDie )
 		{
 			// Set target and delay
@@ -1696,6 +1707,8 @@ void NextLevel( void )
 	{
 		gpGlobals->mapname = MAKE_STRING( "start" );
 		pChange = GetClassPtr( (CChangeLevel *)NULL );
+		if( !pChange )
+			return;	// no edict
 		strcpy( pChange->m_szMapName, "start" );
 	}
 	else

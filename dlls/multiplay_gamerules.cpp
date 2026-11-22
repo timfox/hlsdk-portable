@@ -518,6 +518,8 @@ void CHalfLifeMultiplay::PlayerThink( CBasePlayer *pPlayer )
 
 //=========================================================
 //=========================================================
+extern BOOL DodGC_SkipDefaultItems( void );
+
 void CHalfLifeMultiplay::PlayerSpawn( CBasePlayer *pPlayer )
 {
 	BOOL		addDefault;
@@ -537,7 +539,7 @@ void CHalfLifeMultiplay::PlayerSpawn( CBasePlayer *pPlayer )
 		addDefault = FALSE;
 	}
 
-	if( addDefault )
+	if( addDefault && !DodGC_SkipDefaultItems() )
 	{
 #if defined(__GAMECUBE__)
 		/* Peer BBA PutInServer under tip MEM1: GiveNamedItem → SET_MODEL for

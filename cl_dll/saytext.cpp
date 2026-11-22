@@ -31,12 +31,12 @@
 
 extern float *GetClientColor( int clientIndex );
 
-#define MAX_LINES	5
+#define MAX_LINES	DOD_HUD_CHAT_LINES
 #define MAX_CHARS_PER_LINE	256  /* it can be less than this, depending on char size */
 
 // allow 20 pixels on either side of the text
-#define MAX_LINE_WIDTH  ( ScreenWidth - 40 )
-#define LINE_START  10
+#define MAX_LINE_WIDTH  ( ScreenWidth - ScreenWidth / 20 )
+#define LINE_START  ( ScreenWidth / 20 )
 static float SCROLL_SPEED = 5;
 
 static char g_szLineBuffer[MAX_LINES + 1][MAX_CHARS_PER_LINE];
@@ -103,7 +103,7 @@ int CHudSayText::Draw( float flTime )
 	if( ( gViewPort && gViewPort->AllowedToPrintText() == FALSE ) )
 		return 1;
 #endif
-	if ( !m_HUD_saytext->value )
+	if ( !m_HUD_saytext->value || gHUD.m_Dod.Modal( ))
 		return 1;
 
 	// make sure the scrolltime is within reasonable bounds,  to guard against the clock being reset
@@ -224,11 +224,7 @@ void CHudSayText::SayTextPrint( const char *pszBuf, int iBufSize, int clientInde
 	m_iFlags |= HUD_ACTIVE;
 	PlaySound( "misc/talk.wav", 1 );
 
-	if( ScreenHeight >= 480 )
-		Y_START = ScreenHeight - 60;
-	else
-		Y_START = ScreenHeight - 45;
-	Y_START -= ( line_height * ( MAX_LINES + 1 ) );
+	Y_START = (int)( Dod_HudModalBottom() * ( ScreenHeight / 480.0f )) - line_height * MAX_LINES;
 }
 
 void CHudSayText::EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )

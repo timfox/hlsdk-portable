@@ -453,7 +453,8 @@ void CFuncTank::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE use
 
 edict_t *CFuncTank::FindTarget( edict_t *pPlayer )
 {
-	return pPlayer;
+	/* Day of Defeat: no automatic target; a controlled tank follows its controller (TrackTarget) */
+	return NULL;
 }
 
 BOOL CFuncTank::InRange( float range )

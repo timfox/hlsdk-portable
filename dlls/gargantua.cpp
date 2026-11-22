@@ -93,6 +93,8 @@ LINK_ENTITY_TO_CLASS( garg_stomp, CStomp )
 CStomp *CStomp::StompCreate( const Vector &origin, const Vector &end, float speed )
 {
 	CStomp *pStomp = GetClassPtr( (CStomp *)NULL );
+	if( !pStomp )
+		return NULL;	// no edict
 
 	pStomp->pev->origin = origin;
 	Vector dir = end - origin;
@@ -1082,7 +1084,9 @@ void CGargantua::RunTask( Task_t *pTask )
 			int parts = MODEL_FRAMES( gGargGibModel );
 			for( i = 0; i < 10; i++ )
 			{
-				CGib *pGib = GetClassPtr( (CGib *)NULL );
+				CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+				if( !pGib )
+					break;	// no edict
 
 				pGib->Spawn( GARG_GIB_MODEL );
 
@@ -1239,6 +1243,8 @@ CSpiral *CSpiral::Create( const Vector &origin, float height, float radius, floa
 		return NULL;
 
 	CSpiral *pSpiral = GetClassPtr( (CSpiral *)NULL );
+	if( !pSpiral )
+		return NULL;	// no edict
 	pSpiral->Spawn();
 	pSpiral->pev->dmgtime = pSpiral->pev->nextthink;
 	pSpiral->pev->origin = origin;

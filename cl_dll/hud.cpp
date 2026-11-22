@@ -427,6 +427,14 @@ void CHud::Init( void )
 	// Check for emergency -nohud mode or low visual quality
 	const int quality = GC_HudQuality();
 	gEngfuncs.Con_Printf( "Xash3D GameCube: CHud::Init begin quality=%d\n", quality );
+	/* cl_dodhud and the DodHud message: needed by the lean path too. */
+	m_Dod.InitState();
+	/* the lean (quality 0) path returns before hud_textmode is created; DrawHudString reads it */
+	if( !hud_textmode )
+		hud_textmode = CVAR_CREATE( "hud_textmode", "0", FCVAR_ARCHIVE );
+	/* spectator camera code reads spec_pip even when CHudSpectator::Init never ran (lean HUD) */
+	if( !m_Spectator.m_pip )
+		m_Spectator.m_pip = gEngfuncs.pfnRegisterVariable( "spec_pip", "0", 0 );
 	if( quality == 0 )
 	{
 		/* UpdateClientData still runs the original HUD Think path at quality 0.
@@ -656,6 +664,7 @@ void CHud::Init( void )
 #endif
 
 	m_Menu.Init();
+	m_Dod.Init();
 
 	MsgFunc_ResetHUD( 0, 0, NULL );
 	ClientCmd( "richpresence_gamemode\n" );
@@ -892,6 +901,7 @@ void CHud::VidInit( void )
 	m_DeathNotice.VidInit();
 	m_SayText.VidInit();
 	m_Menu.VidInit();
+	m_Dod.VidInit();
 	m_AmmoSecondary.VidInit();
 	m_TextMessage.VidInit();
 	m_StatusIcons.VidInit();

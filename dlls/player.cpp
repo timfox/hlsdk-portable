@@ -236,16 +236,11 @@ LINK_ENTITY_TO_CLASS( player, CBasePlayer )
 
 void CBasePlayer::Pain( void )
 {
-	float flRndSound;//sound randomizer
-
-	flRndSound = RANDOM_FLOAT( 0.0f, 1.0f ); 
-
-	if( flRndSound <= 0.33f )
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain5.wav", 1, ATTN_NORM );
-	else if( flRndSound <= 0.66f )	
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain6.wav", 1, ATTN_NORM );
-	else
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain7.wav", 1, ATTN_NORM );
+	char sound[32];
+	/* retail: one of the eleven player/damage grunts */
+	snprintf( sound, sizeof( sound ), "player/damage%d.wav", RANDOM_LONG( 1, 11 ) );
+	PRECACHE_SOUND( sound );
+	EMIT_SOUND( ENT( pev ), CHAN_VOICE, sound, 1, ATTN_NORM );
 }
 
 Vector VecVelocityForDamage( float flDamage )
@@ -337,18 +332,12 @@ void CBasePlayer::DeathSound( void )
 	}
 	*/
 
-	// temporarily using pain sounds for death sounds
-	switch( RANDOM_LONG( 1, 5 ) )
 	{
-	case 1: 
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain5.wav", 1, ATTN_NORM );
-		break;
-	case 2: 
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain6.wav", 1, ATTN_NORM );
-		break;
-	case 3: 
-		EMIT_SOUND( ENT( pev ), CHAN_VOICE, "player/pl_pain7.wav", 1, ATTN_NORM );
-		break;
+		char sound[32];
+		/* retail: player/dmbullo1-3, every death speaks */
+		snprintf( sound, sizeof( sound ), "player/dmbullo%d.wav", RANDOM_LONG( 1, 3 ) );
+		PRECACHE_SOUND( sound );
+		EMIT_SOUND( ENT( pev ), CHAN_VOICE, sound, 1, ATTN_NORM );
 	}
 
 	// play one of the suit death alarms
@@ -754,6 +743,8 @@ void CBasePlayer::PackDeadPlayerItems( void )
 	}
 	// create a box to pack the stuff into.
 	CWeaponBox *pWeaponBox = (CWeaponBox *)CBaseEntity::Create( "weaponbox", pev->origin, pev->angles, edict() );
+	if( !pWeaponBox )
+		return;	// weaponbox: no edict or private block left, drop nothing
 
 	pWeaponBox->pev->angles.x = 0;// don't let weaponbox tilt.
 	pWeaponBox->pev->angles.z = 0;
@@ -1042,6 +1033,13 @@ void CBasePlayer::SetAnimation( PLAYER_ANIM playerAnim )
 		m_Activity = m_IdealActivity;
 
 		animDesired = LookupActivity( m_Activity );
+		if( playerAnim == PLAYER_DIE )
+		{
+			extern int DodGC_DeathSequence( CBasePlayer *pPlayer );
+			const int dod_seq = DodGC_DeathSequence( this );
+			if( dod_seq >= 0 )
+				animDesired = dod_seq;
+		}
 
 		// Already using the desired animation?
 		if( pev->sequence == animDesired )
@@ -3643,6 +3641,11 @@ void CBasePlayer::ImpulseCommands()
 			gmsgLogo = 0;
 		break;
 	case 100:
+		{
+			extern BOOL DodGC_VoiceMenuImpulse( CBasePlayer *pPlayer );
+			if( DodGC_VoiceMenuImpulse( this ) )
+				break;
+		}
         // temporary flashlight for level designers
 		if( FlashlightIsOn() )
 		{
@@ -3669,6 +3672,8 @@ void CBasePlayer::ImpulseCommands()
 			// line hit something, so paint a decal
 			m_flNextDecalTime = gpGlobals->time + decalfrequency.value;
 			CSprayCan *pCan = GetClassPtr( (CSprayCan *)NULL );
+			if( !pCan )
+				return;	// no edict
 			pCan->Spawn( pev );
 		}
 		break;
@@ -3856,6 +3861,8 @@ void CBasePlayer::CheatImpulseCommands( int iImpulse )
 		{
 			// line hit something, so paint a decal
 			CBloodSplat *pBlood = GetClassPtr( (CBloodSplat *)NULL );
+			if( !pBlood )
+				return;	// no edict
 			pBlood->Spawn( pev );
 		}
 		break;
@@ -4792,6 +4799,8 @@ void CBasePlayer::DropPlayerItem( char *pszItemName )
 			pev->weapons &= ~( 1 << pWeapon->m_iId );// take item off hud
 
 			CWeaponBox *pWeaponBox = (CWeaponBox *)CBaseEntity::Create( "weaponbox", pev->origin + gpGlobals->v_forward * 10, pev->angles, edict() );
+			if( !pWeaponBox )
+				return;	// weaponbox: no edict or private block left
 			pWeaponBox->pev->angles.x = 0;
 			pWeaponBox->pev->angles.z = 0;
 			pWeaponBox->PackWeapon( pWeapon );

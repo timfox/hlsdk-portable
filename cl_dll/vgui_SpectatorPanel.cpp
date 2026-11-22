@@ -31,6 +31,10 @@ Sets the location of the input for chat text
 
 extern "C" void DLLEXPORT HUD_ChatInputPosition( int *x, int *y )
 {
+#if XASH_GAMECUBE
+	DodHud_ChatInputPosition( x, y );
+	return;
+#endif
 //	RecClChatInputPosition( x, y );
 
 	if ( g_iUser1 != 0 || gEngfuncs.IsSpectateOnly() )

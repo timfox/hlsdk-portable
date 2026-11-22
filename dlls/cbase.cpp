@@ -21,6 +21,7 @@
 #include	"decals.h"
 #include	"gamerules.h"
 #include	"game.h"
+#include "dod_mohaa_ents.h"
 
 bool g_fIsXash3D = false;
 
@@ -192,6 +193,11 @@ void DispatchKeyValue( edict_t *pentKeyvalue, KeyValueData *pkvd )
 	if( !pkvd || !pentKeyvalue )
 		return;
 
+	if( pkvd->szKeyName && pkvd->szKeyName[0] == '#' && pkvd->szValue ) {
+		DodGC_MohaaEntityKey( pentKeyvalue, pkvd->szKeyName, pkvd->szValue );
+		pkvd->fHandled = TRUE;
+		return;
+	}
 	EntvarsKeyvalue( VARS( pentKeyvalue ), pkvd );
 
 	// If the key was an entity variable, or there's no class set yet, don't look for the object, it may

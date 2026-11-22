@@ -1134,6 +1134,8 @@ void CBMortar::Animate( void )
 CBMortar *CBMortar::Shoot( edict_t *pOwner, Vector vecStart, Vector vecVelocity )
 {
 	CBMortar *pSpit = GetClassPtr( (CBMortar *)NULL );
+	if( !pSpit )
+		return NULL;	// no edict
 	pSpit->Spawn();
 	
 	UTIL_SetOrigin( pSpit->pev, vecStart );

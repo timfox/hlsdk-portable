@@ -321,7 +321,11 @@ void CFuncPlat::Spawn()
 
 static void PlatSpawnInsideTrigger( entvars_t *pevPlatform )
 {
-	GetClassPtr( (CPlatTrigger *)NULL )->SpawnInsideTrigger( GetClassPtr( (CFuncPlat *)pevPlatform ) );
+	CPlatTrigger *pTrig = GetClassPtr( (CPlatTrigger *)NULL );
+	if( !pTrig )
+		return;	// no edict
+	if( pTrig )
+		pTrig->SpawnInsideTrigger( GetClassPtr( (CFuncPlat *)pevPlatform ) );
 }
 		
 //

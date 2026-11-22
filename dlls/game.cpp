@@ -473,8 +473,10 @@ cvar_t sv_busters = { "sv_busters", "0" };
 
 // Register your console variables here
 // This gets called one time when the game is initialied
+void DodGC_RegisterPmLayout( void );
 void GameDLLInit( void )
 {
+	DodGC_RegisterPmLayout();
 #if XASH_GAMECUBE
 	if( GC_FullActors())
 		SENTENCEG_Init();

@@ -224,6 +224,14 @@ int CHud::Redraw( float flTime, int intermission )
 				gEngfuncs.Con_Printf( "Xash3D GameCube: lean HUD scrInfo %dx%d\n",
 					m_scrinfo.iWidth, m_scrinfo.iHeight );
 
+			/* Day of Defeat: the retail HUD replaces the HL lean sprites. */
+			if( m_Dod.DrawRetail( flTime ) )
+			{
+				if( m_Menu.m_fMenuDisplayed )
+					m_Menu.Draw( flTime );
+				return 1;
+			}
+
 			/* Load number sheet first — same size as crosshairs; avoid last-slot OOM. */
 			if( !s_gcLeanHud2 )
 				s_gcLeanHud2 = SPR_Load( "sprites/gc_320hud2.spr" );
@@ -364,6 +372,8 @@ int CHud::Redraw( float flTime, int intermission )
 			/* Draw DoD ShowMenu UI without allocating the regular HUD list. */
 			if( m_Menu.m_fMenuDisplayed )
 				m_Menu.Draw( flTime );
+			/* DoD match HUD (cl_dodhud): score, clock, flags, round. */
+			m_Dod.Draw( flTime );
 			/* Once-flag lives on CHud — file/function statics re-spam on GC. */
 			if( m_iGcLeanHudLog == 0 )
 			{

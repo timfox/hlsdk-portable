@@ -749,6 +749,7 @@ void ServerDeactivate( void )
 	//
 }
 
+void DodGC_PrecacheTeamBodies( void );
 void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 {
 	int		i;
@@ -758,6 +759,9 @@ void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 
 	// Every call to ServerActivate should be matched by a call to ServerDeactivate
 	g_serveractive = 1;
+#ifdef __GAMECUBE__
+	DodGC_PrecacheTeamBodies();
+#endif
 
 	// Clients have not been initialized yet
 	for( i = 0; i < edictCount; i++ )
@@ -856,8 +860,8 @@ void ClientPrecache( void )
 
 	// PRECACHE_SOUND( "player/pl_jumpland2.wav" );		// UNDONE: play 2x step sound
 
-	PRECACHE_SOUND( "player/pl_fallpain2.wav" );
-	PRECACHE_SOUND( "player/pl_fallpain3.wav" );
+	PRECACHE_SOUND( "player/pl_fallpain.wav" );
+	PRECACHE_SOUND( "player/pl_fallpain.wav" );
 
 	PRECACHE_SOUND( "player/pl_step1.wav" );		// walk on concrete
 	PRECACHE_SOUND( "player/pl_step2.wav" );
@@ -936,11 +940,11 @@ void ClientPrecache( void )
 	PRECACHE_SOUND( "common/bodysplat.wav" );
 
 	// player pain sounds
-	PRECACHE_SOUND( "player/pl_pain2.wav" );
-	PRECACHE_SOUND( "player/pl_pain4.wav" );
-	PRECACHE_SOUND( "player/pl_pain5.wav" );
-	PRECACHE_SOUND( "player/pl_pain6.wav" );
-	PRECACHE_SOUND( "player/pl_pain7.wav" );
+	PRECACHE_SOUND( "player/damage1.wav" );
+	PRECACHE_SOUND( "player/damage2.wav" );
+	PRECACHE_SOUND( "player/damage3.wav" );
+	PRECACHE_SOUND( "player/damage4.wav" );
+	PRECACHE_SOUND( "player/damage5.wav" );
 
 	PRECACHE_MODEL( "models/player.mdl" );
 
@@ -1173,8 +1177,8 @@ int AddToFullPack( struct entity_state_s *state, int e, edict_t *ent, edict_t *h
 	{
 		if( !ENGINE_CHECK_VISIBILITY( (const struct edict_s *)ent, pSet ) )
 		{
-			// env_sky is visible always
-			if( !FClassnameIs( ent, "env_sky" ) )
+			// env_sky is visible always, and so are film actors (seen from the film camera, not the player)
+			if( !FClassnameIs( ent, "env_sky" ) && !FClassnameIs( ent, "film_actor" ) )
 			{
 				return 0;
 			}
@@ -1857,6 +1861,10 @@ void CmdStart( const edict_t *player, const struct usercmd_s *cmd, unsigned int 
 	}
 
 	pl->random_seed = random_seed;
+	{
+		extern void DodGC_UserCmd( CBasePlayer *pPlayer, const struct usercmd_s *cmd );
+		DodGC_UserCmd( pl, cmd );
+	}
 }
 
 /*

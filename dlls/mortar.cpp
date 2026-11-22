@@ -304,6 +304,8 @@ void CMortar::MortarExplode( void )
 void CMortar::ShootTimed( EVARS *pevOwner, Vector vecStart, float time )
 {
 	CMortar *pMortar = GetClassPtr( (CMortar *)NULL );
+	if( !pMortar )
+		return;	// no edict
 	pMortar->Spawn();
 
 	TraceResult tr;

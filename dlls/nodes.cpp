@@ -1602,6 +1602,8 @@ void CNodeEnt::Spawn( void )
 	{
 		// this is the first node to spawn, spawn the test hull entity that builds and walks the node tree
 		CTestHull *pHull = GetClassPtr( (CTestHull *)NULL );
+		if( !pHull )
+			return;	// no edict
 		pHull->Spawn( pev );
 	}
 

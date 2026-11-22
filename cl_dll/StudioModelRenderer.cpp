@@ -395,6 +395,14 @@ mstudioanim_t *CStudioModelRenderer::StudioGetAnim( model_t *m_pSubModel, mstudi
 		return (mstudioanim_t *)( (byte *)m_pStudioHeader + pseqdesc->animindex );
 	}
 
+	/* GameCube: a sequence group that is an animation pack (.gca) is streamed from ARAM by the engine. */
+	if( IEngineStudio.GCGetAnim && strstr( pseqgroup->name, ".gca" ))
+	{
+		mstudioanim_t *packed = (mstudioanim_t *)IEngineStudio.GCGetAnim( m_pStudioHeader, m_pSubModel, pseqdesc );
+		if( packed )
+			return packed;
+	}
+
 	paSequences = (cache_user_t *)m_pSubModel->submodels;
 
 	if( paSequences == NULL )
@@ -1369,6 +1377,22 @@ StudioDrawPlayer
 
 ====================
 */
+static bool DodGC_WeaponModelResident( int index )
+{
+	static int logged[8];
+	static int nlogged;
+	model_t *m = IEngineStudio.GetModelByIndex( index );
+	if( m && IEngineStudio.Mod_Extradata( m ))
+		return true;
+	for( int i = 0; i < nlogged; i++ )
+		if( logged[i] == index )
+			return false;
+	if( nlogged < 8 )
+		logged[nlogged++] = index;
+	gEngfuncs.Con_Printf( "DoD weapon model %d (%s) not resident, weapon not drawn\n", index, m ? m->name : "(none)" );
+	return false;
+}
+
 int CStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t *pplayer )
 {
 	alight_t lighting;
@@ -1507,7 +1531,7 @@ int CStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t *pplayer )
 		StudioRenderModel();
 		m_pPlayerInfo = NULL;
 
-		if( pplayer->weaponmodel )
+		if( pplayer->weaponmodel && DodGC_WeaponModelResident( pplayer->weaponmodel ))
 		{
 			cl_entity_t saveent = *m_pCurrentEntity;
 

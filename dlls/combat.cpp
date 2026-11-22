@@ -64,7 +64,9 @@ void CGib::SpawnStickyGibs( entvars_t *pevVictim, Vector vecOrigin, int cGibs )
 
 	for( i = 0; i < cGibs; i++ )
 	{
-		CGib *pGib = GetClassPtr( (CGib *)NULL );
+		CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+		if( !pGib )
+			break;	// no edict
 
 		pGib->Spawn( "models/stickygib.mdl" );
 		pGib->pev->body = RANDOM_LONG( 0, 2 );
@@ -125,7 +127,9 @@ void CGib::SpawnHeadGib( entvars_t *pevVictim )
 	if( DodGC_GibsAllowed( 1 ) < 1 )
 		return;	// over the live gib budget
 
-	CGib *pGib = GetClassPtr( (CGib *)NULL );
+	CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+	if( !pGib )
+		return;	// no edict
 	const char *teamGib = DodGC_GibModel( pevVictim );
 
 	pGib->Spawn( teamGib ? teamGib : "models/hgibs.mdl" );// throw one head
@@ -183,7 +187,9 @@ void CGib::SpawnRandomGibs( entvars_t *pevVictim, int cGibs, int human )
 
 	for( cSplat = 0; cSplat < cGibs; cSplat++ )
 	{
-		CGib *pGib = GetClassPtr( (CGib *)NULL );
+		CGib *pGib = ( gpGlobals->maxEntities - g_engfuncs.pfnNumberOfEntities() < 24 ) ? NULL : GetClassPtr( (CGib *)NULL );
+		if( !pGib )
+			break;	// no edict
 
 		if( human && teamGib )
 		{

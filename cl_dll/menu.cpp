@@ -84,6 +84,7 @@ int CHudMenu::VidInit( void )
 */
 
 static int menu_r, menu_g, menu_b, menu_x, menu_ralign;
+static int g_iGCMenuLeft = 20, g_iGCMenuBottom = 1 << 20;
 
 static inline const char* ParseEscapeToken( const char* token )
 {
@@ -169,10 +170,44 @@ int CHudMenu::Draw( float flTime )
 	// center it
 	int y = ( ScreenHeight / 2 ) - (( nlc / 2 )* nFontHeight ) - ( 3 * nFontHeight + nFontHeight / 3 ); // make sure it is above the say text
 
+	{
+		const float gsx = ScreenWidth / 640.0f, gsy = ScreenHeight / 480.0f;
+		const int glh = (int)( nFontHeight / gsy + 0.5f );
+		int lines = nlc, tw = 0, n = 0, k;
+		char lb[80];
+		const char *q = g_szMenuString;
+		DodRect pr;
+		int px, py, pw, ph;
+		if( lines > Dod_HudModalRows( glh )) lines = Dod_HudModalRows( glh );
+		for( ;; q++ )
+		{
+			if( *q == '\\' && q[1] ) { q++; continue; }
+			if( *q == '\n' || *q == 0 )
+			{
+				lb[n] = 0;
+				k = gHUD.DrawHudStringLen( lb );
+				if( k > tw ) tw = k;
+				n = 0;
+				if( *q == 0 ) break;
+			}
+			else if( n < (int)sizeof( lb ) - 1 ) lb[n++] = *q;
+		}
+		pr = Dod_HudMenuPanel( lines, (int)( tw / gsx + 0.5f ), glh );
+		px = (int)( pr.x * gsx + 0.5f ); py = (int)( pr.y * gsy + 0.5f );
+		pw = (int)( pr.w * gsx + 0.5f ); ph = (int)( pr.h * gsy + 0.5f );
+		gEngfuncs.pfnFillRGBABlend( px, py, pw, ph, 55, 43, 29, 235 );
+		gEngfuncs.pfnFillRGBABlend( px, py, pw, 1, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px, py + ph - 1, pw, 1, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px, py, 1, ph, 175, 127, 1, 255 );
+		gEngfuncs.pfnFillRGBABlend( px + pw - 1, py, 1, ph, 175, 127, 1, 255 );
+		y = py + (int)( DOD_HUD_PANEL_PAD * gsy + 0.5f );
+		g_iGCMenuLeft = px + (int)( DOD_HUD_PANEL_PAD * gsx + 0.5f );
+		g_iGCMenuBottom = py + ph - (int)( DOD_HUD_PANEL_PAD * gsy + 0.5f );
+	}
 	menu_r		= 255;
 	menu_g		= 255;
 	menu_b		= 255;
-	menu_x		= 20;
+	menu_x		= g_iGCMenuLeft;
 	menu_ralign	= FALSE;
 
 	const char* sptr = g_szMenuString;
@@ -184,7 +219,7 @@ int CHudMenu::Draw( float flTime )
 		else if( *sptr == '\n' )
 		{
 			menu_ralign	= FALSE;
-			menu_x 		= 20;
+			menu_x 		= g_iGCMenuLeft;
 			y += nFontHeight;
 			sptr++;
 		}
@@ -199,10 +234,12 @@ int CHudMenu::Draw( float flTime )
 			if( menubuf[0] >= '1' && menubuf[0] <= '9' && menubuf[1] == '.'
 				&& menubuf[0] - '0' == m_iGCSelectedSlot )
 			{ draw_r = 96; draw_g = 255; draw_b = 128; }
-			if( menu_ralign )
+			if( y + nFontHeight > g_iGCMenuBottom )
+				;	// a line that no longer fits the panel is not drawn
+			else if( menu_ralign )
 				// IMPORTANT: Right-to-left rendered text does not parse escape tokens!
 				menu_x = gHUD.DrawHudStringReverse( menu_x, y, 0, menubuf, draw_r, draw_g, draw_b );
-			else menu_x = gHUD.DrawHudString( menu_x, y, 320, menubuf, draw_r, draw_g, draw_b );
+			else menu_x = gHUD.DrawHudString( menu_x, y, ScreenWidth, menubuf, draw_r, draw_g, draw_b );
 		}
 	}
 

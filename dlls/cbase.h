@@ -741,7 +741,12 @@ template <class T> T * GetClassPtr( T *a )
 
 	// allocate entity if necessary
 	if( pev == NULL )
-		pev = VARS( CREATE_ENTITY() );
+	{
+		edict_t *pentNew = CREATE_ENTITY();
+		if( FNullEnt( pentNew ))
+			return NULL;	// no edict from CREATE_ENTITY (the tip)
+		pev = VARS( pentNew );
+	}
 
 	// get the private data
 	a = (T *)GET_PRIVATE( ENT( pev ) );

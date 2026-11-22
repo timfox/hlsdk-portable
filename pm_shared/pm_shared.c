@@ -72,6 +72,9 @@ playermove_t *pmove = NULL;
 #define STEP_SLOSH		6		// shallow liquid puddle
 #define STEP_WADE		7		// wading in liquid
 #define STEP_LADDER		8		// climbing ladder
+#define STEP_WOOD		9		// retail DoD: wooden floor ('W')
+#define STEP_GRAVEL		10		// retail DoD: gravel ('L')
+#define STEP_SNOW		11		// retail DoD: snow ('N')
 
 #define PLAYER_FATAL_FALL_SPEED		1024// approx 60 feet
 #define PLAYER_MAX_SAFE_FALL_SPEED	580// approx 20 feet
@@ -476,6 +479,18 @@ void PM_PlayStepSound( int step, float fvol )
 			break;
 		}
 		break;
+	case STEP_WOOD:
+		pmove->PM_PlaySound( CHAN_BODY, irand == 0 ? "player/pl_wood1.wav" : irand == 1 ? "player/pl_wood3.wav" :
+			irand == 2 ? "player/pl_wood2.wav" : "player/pl_wood4.wav", fvol, ATTN_NORM, 0, PITCH_NORM );
+		break;
+	case STEP_GRAVEL:
+		pmove->PM_PlaySound( CHAN_BODY, irand == 0 ? "player/pl_gravel1.wav" : irand == 1 ? "player/pl_gravel3.wav" :
+			irand == 2 ? "player/pl_gravel2.wav" : "player/pl_gravel4.wav", fvol, ATTN_NORM, 0, PITCH_NORM );
+		break;
+	case STEP_SNOW:
+		pmove->PM_PlaySound( CHAN_BODY, irand == 0 ? "player/pl_snow1.wav" : irand == 1 ? "player/pl_snow3.wav" :
+			irand == 2 ? "player/pl_snow2.wav" : "player/pl_snow4.wav", fvol, ATTN_NORM, 0, PITCH_NORM );
+		break;
 	case STEP_SLOSH:
 		switch( irand )
 		{
@@ -566,6 +581,18 @@ int PM_MapTextureTypeStepType( char chTextureType )
 			return STEP_TILE;
 		case CHAR_TEX_SLOSH:
 			return STEP_SLOSH;
+		case 'H':	// heavy metal
+			return STEP_METAL;
+		case CHAR_TEX_WOOD:
+			return STEP_WOOD;
+		case 'L':
+			return STEP_GRAVEL;
+		case CHAR_TEX_SNOW:
+			return STEP_SNOW;
+		case 'P':	// grass
+		case 'A':	// sand
+		case 'E':	// leaves
+			return STEP_DIRT;
 	}
 }
 
@@ -2774,10 +2801,10 @@ void PM_CheckFalling( void )
 			//switch( RandomLong( 0, 1 ) )
 			//{
 			//case 0:
-				//pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain2.wav", 1, ATTN_NORM, 0, PITCH_NORM );
+				//pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 				//break;
 			//case 1:
-				pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain3.wav", 1, ATTN_NORM, 0, PITCH_NORM );
+				pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 			//	break;
 			//}
 			fvol = 1.0f;
@@ -2789,7 +2816,7 @@ void PM_CheckFalling( void )
 
 			if( tfc )
 			{
-				pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain3.wav", 1, ATTN_NORM, 0, PITCH_NORM );
+				pmove->PM_PlaySound( CHAN_VOICE, "player/pl_fallpain.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 			}
 
 			fvol = 0.85;

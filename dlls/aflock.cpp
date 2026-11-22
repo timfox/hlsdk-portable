@@ -188,6 +188,8 @@ void CFlockingFlyerFlock::SpawnFlock( void )
 	for( iCount = 0; iCount < m_cFlockSize; iCount++ )
 	{
 		pBoid = GetClassPtr( (CFlockingFlyer *)NULL );
+		if( !pBoid )
+			break;	// no edict
 
 		if( !pLeader )
 		{

@@ -74,9 +74,7 @@ LINK_ENTITY_TO_CLASS( info_landmark, CPointEntity )
 LINK_ENTITY_TO_CLASS( info_player_allies, CBaseDMStart )
 LINK_ENTITY_TO_CLASS( info_player_axis, CBaseDMStart )
 LINK_ENTITY_TO_CLASS( info_player_observer, CPointEntity )
-LINK_ENTITY_TO_CLASS( info_doddetect, CPointEntity )
-LINK_ENTITY_TO_CLASS( dod_control_point_master, CPointEntity )
-LINK_ENTITY_TO_CLASS( dod_score_ent, CPointEntity )
+/* info_doddetect is linked by the DoD game code (dod_runtime.cpp) */
 LINK_ENTITY_TO_CLASS( dod_trigger_sandbag, CPointEntity )
 LINK_ENTITY_TO_CLASS( env_state, CPointEntity )
 
@@ -333,6 +331,8 @@ void CBaseDelay::SUB_UseTargets( CBaseEntity *pActivator, USE_TYPE useType, floa
 	{
 		// create a temp object to fire at a later time
 		CBaseDelay *pTemp = GetClassPtr( (CBaseDelay *)NULL );
+		if( !pTemp )
+			return;	// no edict
 		pTemp->pev->classname = MAKE_STRING( "DelayedUse" );
 
 		pTemp->pev->nextthink = gpGlobals->time + m_flDelay;

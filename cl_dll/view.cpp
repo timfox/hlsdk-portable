@@ -26,6 +26,38 @@
 #include "shake.h"
 #include "hltv.h"
 #include "view.h"
+#include "dod_cam.h"
+
+/* Clip a spectator camera move against the world: trace start to org (world and brush entities, not
+ * players) and, when blocked, back org off the wall by a few units. */
+extern "C" int PM_GetPhysEntInfo( int ent );
+static void DodCam_ClipToWorld( const float *start, float *org )
+{
+	vec3_t from;
+	int loops = 4, ignore = -1;
+
+	VectorCopy( start, from );
+	while( loops-- > 0 )
+	{
+		pmtrace_t *tr = gEngfuncs.PM_TraceLine( from, org, PM_TRACELINE_PHYSENTSONLY, 2, ignore );
+		cl_entity_t *hit;
+
+		static int s_calls, s_blocked;
+		if( ++s_calls % 600 == 1 )
+			gEngfuncs.Con_Printf( "DODCAM clip calls=%d blocked=%d frac=%.2f contents=%d\n", s_calls, s_blocked, tr->fraction, gEngfuncs.PM_PointContents( org, NULL ) );
+		if( tr->fraction >= 1.0f )
+			return;
+		s_blocked++;
+		hit = tr->ent > 0 ? gEngfuncs.GetEntityByIndex( PM_GetPhysEntInfo( tr->ent ) ) : NULL;
+		if( !hit || ( hit->curstate.solid == SOLID_BSP && !hit->player ) || tr->ent <= 0 )
+		{
+			DodCam_PullIn( start, org, tr->fraction, 6.0f, org );
+			return;
+		}
+		/* a player or other non-brush solid: look past it */
+		ignore = tr->ent;
+	}
+}
 
 // Spectator Mode
 extern "C" 
@@ -1485,6 +1517,63 @@ void V_CalcSpectatorRefdef( struct ref_params_s * pparams )
 				pparams->onlyClientDraw = true;
 				V_GetMapChasePosition( g_iUser2, v_cl_angles, v_origin, v_angles );
 				break;
+		}
+
+		/* DoD: the chase cameras follow an entity origin that only moves on a network
+		 * update; low-pass them so the view glides (snaps on target or mode changes). */
+		{
+			static DodCamState s_dodCam;
+			static vec3_t s_dodPrev;
+			static int s_dodPrevMode;
+			DodCam_Smooth( &s_dodCam, g_iUser1, g_iUser2, v_origin, v_angles, pparams->frametime, v_origin, v_angles );
+			DodCam_Level( g_iUser1, v_angles );
+			/* Never let the camera pass through the world: chase cameras are clipped on the ray
+			 * from the followed player's eye, free-fly on the move from last frame's position. */
+			if( g_iUser1 == OBS_CHASE_LOCKED || g_iUser1 == OBS_CHASE_FREE )
+			{
+				cl_entity_t *tgt = gEngfuncs.GetEntityByIndex( g_iUser2 );
+				if( tgt )
+				{
+					vec3_t eye;
+					VectorCopy( tgt->origin, eye );
+					eye[2] += 24.0f;
+					/* dod_spec_cine 1: cinematic mode, moving shots around the followed player
+					 * (orbit, track, crane, flyby, low angle) cutting every few seconds. */
+					if( gEngfuncs.pfnGetCvarFloat( "dod_spec_cine" ) != 0.0f )
+					{
+						static DodCamCine s_cine;
+						static DodCamState s_cineSmooth;
+						vec3_t feet, aim;
+						float t;
+						if( DodCam_CineStep( &s_cine, g_iUser2, gEngfuncs.GetClientTime(), &t ) )
+						{
+							s_cine.yaw = tgt->angles[1];
+							DodCam_Reset( &s_cineSmooth );
+						}
+						VectorCopy( tgt->origin, feet );
+						feet[2] -= 36.0f;
+						DodCam_ShotPose( s_cine.shot, t, feet, s_cine.yaw, g_iUser2 + s_cine.shot, v_origin, v_angles );
+						/* the target moves on network updates: glide the shot like the chase camera */
+						DodCam_Smooth( &s_cineSmooth, OBS_CHASE_FREE, g_iUser2, v_origin, v_angles, pparams->frametime, v_origin, v_angles );
+						DodCam_ClipToWorld( eye, v_origin );
+						VectorCopy( feet, aim );
+						aim[2] += 56.0f;
+						DodCam_LookAt( v_origin, aim, v_angles );
+					}
+					else
+						DodCam_ClipToWorld( eye, v_origin );
+				}
+				s_dodPrevMode = 0;
+			}
+			else if( g_iUser1 == OBS_ROAMING )
+			{
+				if( s_dodPrevMode == OBS_ROAMING )
+					DodCam_ClipToWorld( s_dodPrev, v_origin );
+				VectorCopy( v_origin, s_dodPrev );
+				s_dodPrevMode = OBS_ROAMING;
+			}
+			else
+				s_dodPrevMode = 0;
 		}
 
 		if( gHUD.m_Spectator.m_pip->value )

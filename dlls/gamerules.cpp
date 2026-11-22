@@ -342,6 +342,11 @@ CGameRules *InstallGameRules( void )
 	if( gameleaf ) ++gameleaf;
 	else gameleaf = gamefolder;
 
+	if(( !stricmp( gameleaf, "dod" ) || !stricmp( gameleaf, "mohaa" )) && gpGlobals->deathmatch )
+	{
+		CVAR_SET_FLOAT( "mp_teamplay", 1 );
+		CVAR_SET_STRING( "mp_teamlist", "Allies;Axis" );
+	}
 	if( !gpGlobals->deathmatch )
 	{
 		// generic half-life
@@ -354,7 +359,7 @@ CGameRules *InstallGameRules( void )
 		{
 			// teamplay
 			g_teamplay = 1;
-			if( !stricmp( gameleaf, "dod" ) )
+			if( !stricmp( gameleaf, "dod" ) || !stricmp( gameleaf, "mohaa" ) )
 				return new CHalfLifeDoD;
 			return new CHalfLifeTeamplay;
 		}

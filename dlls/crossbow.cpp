@@ -54,6 +54,8 @@ CCrossbowBolt *CCrossbowBolt::BoltCreate( void )
 {
 	// Create a new entity with CCrossbowBolt private data
 	CCrossbowBolt *pBolt = GetClassPtr( (CCrossbowBolt *)NULL );
+	if( !pBolt )
+		return NULL;	// no edict
 	pBolt->pev->classname = MAKE_STRING( "crossbow_bolt" );	// g-cont. enable save\restore
 	pBolt->Spawn();
 

@@ -139,6 +139,7 @@ public:
 	void _cdecl UserCmd_PrevWeapon( void );
 	/* GameCube lean HUD: clip count, or -1 if melee / no weapon. */
 	int GetLeanClip( void ) const { return m_pWeapon ? m_pWeapon->iClip : -1; }
+	const WEAPON *GetCurrentWeapon( void ) const { return m_pWeapon; }
 
 private:
 	float m_fFade;
@@ -540,6 +541,8 @@ private:
 //
 //-----------------------------------------------------
 //
+#include "hud_dod.h"
+
 class CHud
 {
 private:
@@ -620,6 +623,7 @@ public:
 	CHudDeathNotice m_DeathNotice;
 	CHudSayText		m_SayText;
 	CHudMenu		m_Menu;
+	CHudDod		m_Dod;
 	CHudAmmoSecondary	m_AmmoSecondary;
 	CHudTextMessage m_TextMessage;
 	CHudStatusIcons m_StatusIcons;
