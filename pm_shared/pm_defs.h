@@ -16,8 +16,8 @@
 #if !defined(PM_DEFS_H)
 #define PM_DEFS_H
 
-#define MAX_PHYSENTS	600		// Must have room for all entities in the world.
-#define MAX_MOVEENTS	64
+#define MAX_PHYSENTS	256		// Must have room for all entities in the world.
+#define MAX_MOVEENTS	32
 #define MAX_CLIP_PLANES	5
 
 #define PM_NORMAL		0x00000000

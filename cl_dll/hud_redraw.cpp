@@ -103,6 +103,15 @@ static HSPRITE s_gcLeanPain = 0;
 static HSPRITE s_gcLeanTrain = 0;
 static HSPRITE s_gcLeanCross = 0;
 static HSPRITE s_gcLeanHud2 = 0;
+static HSPRITE s_gcMohaaHealthBack = 0;
+static HSPRITE s_gcMohaaHealthMeter = 0;
+static HSPRITE s_gcMohaaHealthNeedle = 0;
+static HSPRITE s_gcMohaaAmmoTopArm = 0;
+static HSPRITE s_gcMohaaAmmoBottomArm = 0;
+static HSPRITE s_gcMohaaAmmoBar = 0;
+static HSPRITE s_gcMohaaCrosshair = 0;
+static int s_gcMohaaHudTried = 0;
+static int s_gcMohaaHudLogged = 0;
 
 /* 320hud2 digit/cross rects from valve/sprites/hud.txt (320 block). */
 static void GC_LeanDrawHudDigit( HSPRITE sheet, int digit, int x, int y, int r, int g, int b )
@@ -143,6 +152,107 @@ static void GC_LeanDrawHudNumber( HSPRITE sheet, int value, int x, int y, int r,
 	GC_LeanDrawHudDigit( sheet, hundreds, x, y, r, g, b );
 	GC_LeanDrawHudDigit( sheet, tens, x + 12, y, r, g, b );
 	GC_LeanDrawHudDigit( sheet, ones, x + 24, y, r, g, b );
+}
+
+static void GC_MohaaLoadHud( void )
+{
+	if( s_gcMohaaHudTried )
+		return;
+	s_gcMohaaHudTried = 1;
+	s_gcMohaaHealthBack = SPR_Load( "sprites/mohaa/healthback.spr" );
+	s_gcMohaaHealthMeter = SPR_Load( "sprites/mohaa/healthmeter.spr" );
+	s_gcMohaaHealthNeedle = SPR_Load( "sprites/mohaa/healthneedle.spr" );
+	s_gcMohaaAmmoTopArm = SPR_Load( "sprites/mohaa/ammotoparm.spr" );
+	s_gcMohaaAmmoBottomArm = SPR_Load( "sprites/mohaa/ammobotmarm.spr" );
+	s_gcMohaaAmmoBar = SPR_Load( "sprites/mohaa/ammotoparmbar.spr" );
+	s_gcMohaaCrosshair = SPR_Load( "sprites/mohaa/crosshair.spr" );
+}
+
+static void GC_MohaaDrawNumber( int x, int y, int value )
+{
+	char text[8];
+	int i, width;
+	sprintf( text, "%d", value );
+	for( i = 0; text[i]; i++ )
+	{
+		width = gEngfuncs.pfnDrawCharacter( x, y, text[i], 240, 230, 210 );
+		x += width > 0 ? width : 8;
+	}
+}
+
+static int GC_DrawMohaaHud( int health, int clip )
+{
+	int fill, bar_x, bar_y;
+	wrect_t rect;
+
+	if( !HUD_IsGame( "mohaa" ) )
+		return 0;
+	GC_MohaaLoadHud();
+	if( health < 0 ) health = 0;
+	if( health > 100 ) health = 100;
+	bar_x = 8;
+	bar_y = ScreenHeight - 72;
+	if( bar_y < 0 ) bar_y = 0;
+
+	/* Retail assets are 16x64 health gauges. Fill from the bottom so the
+	 * red backing remains visible as health is lost. */
+	if( s_gcMohaaHealthBack )
+	{
+		SPR_Set( s_gcMohaaHealthBack, 255, 255, 255 );
+		SPR_Draw( 0, bar_x, bar_y, NULL );
+	}
+	fill = ( 64 * health + 99 ) / 100;
+	if( s_gcMohaaHealthMeter && fill > 0 )
+	{
+		rect.left = 0;
+		rect.top = 64 - fill;
+		rect.right = 16;
+		rect.bottom = 64;
+		SPR_Set( s_gcMohaaHealthMeter, 255, 255, 255 );
+		SPR_Draw( 0, bar_x, bar_y + rect.top, &rect );
+	}
+	if( s_gcMohaaHealthNeedle )
+	{
+		SPR_Set( s_gcMohaaHealthNeedle, 255, 255, 255 );
+		SPR_Draw( 0, bar_x + 16, bar_y, NULL );
+	}
+	GC_MohaaDrawNumber( bar_x + 4, bar_y + 68, health );
+
+	/* The two retail arm pieces frame the lower-right ammunition display. */
+	if( s_gcMohaaAmmoTopArm )
+	{
+		SPR_Set( s_gcMohaaAmmoTopArm, 255, 255, 255 );
+		SPR_Draw( 0, ScreenWidth - 64, ScreenHeight - 64, NULL );
+	}
+	if( s_gcMohaaAmmoBottomArm )
+	{
+		SPR_Set( s_gcMohaaAmmoBottomArm, 255, 255, 255 );
+		SPR_Draw( 0, ScreenWidth - 64, ScreenHeight - 32, NULL );
+	}
+	if( s_gcMohaaAmmoBar )
+	{
+		SPR_Set( s_gcMohaaAmmoBar, 255, 255, 255 );
+		SPR_Draw( 0, ScreenWidth - 72, ScreenHeight - 68, NULL );
+	}
+	if( clip >= 0 )
+		GC_MohaaDrawNumber( ScreenWidth - 28, ScreenHeight - 20, clip );
+
+	if( s_gcMohaaCrosshair )
+	{
+		int w = SPR_Width( s_gcMohaaCrosshair, 0 );
+		int h = SPR_Height( s_gcMohaaCrosshair, 0 );
+		SPR_Set( s_gcMohaaCrosshair, 255, 255, 255 );
+		SPR_Draw( 0, ( ScreenWidth - w ) / 2, ( ScreenHeight - h ) / 2, NULL );
+	}
+	if( !s_gcMohaaHudLogged )
+	{
+		s_gcMohaaHudLogged = 1;
+		gEngfuncs.Con_Printf( "Xash3D GameCube: MOHAA HUD sprites health=%d meter=%d needle=%d arms=%d/%d ammo=%d cross=%d health-value=%d clip=%d\n",
+			s_gcMohaaHealthBack != 0, s_gcMohaaHealthMeter != 0, s_gcMohaaHealthNeedle != 0,
+			s_gcMohaaAmmoTopArm != 0, s_gcMohaaAmmoBottomArm != 0, s_gcMohaaAmmoBar != 0,
+			s_gcMohaaCrosshair != 0, health, clip );
+	}
+	return 1;
 }
 #endif
 
@@ -226,6 +336,14 @@ int CHud::Redraw( float flTime, int intermission )
 
 			/* Day of Defeat: the retail HUD replaces the HL lean sprites. */
 			if( m_Dod.DrawRetail( flTime ) )
+			{
+				if( m_Menu.m_fMenuDisplayed )
+					m_Menu.Draw( flTime );
+				return 1;
+			}
+
+			/* MOHAA uses its Pak1 HUD art instead of the Half-Life sprite sheet. */
+			if( GC_DrawMohaaHud( m_Health.m_iHealth, m_Ammo.GetLeanClip() ) )
 			{
 				if( m_Menu.m_fMenuDisplayed )
 					m_Menu.Draw( flTime );
