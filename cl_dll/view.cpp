@@ -136,6 +136,14 @@ cvar_t	*cl_bobup;
 cvar_t	*cl_waterdist;
 cvar_t	*cl_chasedist;
 
+/* The GameCube client can skip V_Init() when map startup is at its MEM1 limit.
+ * Keep the retail defaults available in that route instead of dereferencing
+ * cvar pointers that were never registered. */
+static float V_CvarValue( const cvar_t *cvar, float fallback )
+{
+	return cvar ? cvar->value : fallback;
+}
+
 // These cvars are not registered (so users can't cheat), so set the ->value field directly
 // Register these cvars in V_Init() if needed for easy tweaking
 cvar_t	v_iyaw_cycle		= {"v_iyaw_cycle", "2", 0, 2};
@@ -213,6 +221,14 @@ float V_CalcBob( struct ref_params_s *pparams )
 	float cycle;
 	static float lasttime;
 	vec3_t	vel;
+	float bobcycle = V_CvarValue( cl_bobcycle, 0.8f );
+	float bobup = V_CvarValue( cl_bobup, 0.5f );
+	float bobscale = V_CvarValue( cl_bob, 0.01f );
+
+	if( bobcycle <= 0.0f )
+		bobcycle = 0.8f;
+	if( bobup <= 0.0f || bobup >= 1.0f )
+		bobup = 0.5f;
 
 	if( pparams->onground == -1 ||
 		 pparams->time == lasttime )
@@ -224,16 +240,16 @@ float V_CalcBob( struct ref_params_s *pparams )
 	lasttime = pparams->time;
 
 	bobtime += pparams->frametime;
-	cycle = bobtime - (int)( bobtime / cl_bobcycle->value ) * cl_bobcycle->value;
-	cycle /= cl_bobcycle->value;
+	cycle = bobtime - (int)( bobtime / bobcycle ) * bobcycle;
+	cycle /= bobcycle;
 
-	if( cycle < cl_bobup->value )
+	if( cycle < bobup )
 	{
-		cycle = M_PI_F * cycle / cl_bobup->value;
+		cycle = M_PI_F * cycle / bobup;
 	}
 	else
 	{
-		cycle = M_PI_F + M_PI_F * ( cycle - cl_bobup->value )/( 1.0f - cl_bobup->value );
+		cycle = M_PI_F + M_PI_F * ( cycle - bobup )/( 1.0f - bobup );
 	}
 
 	// bob is proportional to simulated velocity in the xy plane
@@ -241,7 +257,7 @@ float V_CalcBob( struct ref_params_s *pparams )
 	VectorCopy( pparams->simvel, vel );
 	vel[2] = 0;
 
-	bob = sqrt( vel[0] * vel[0] + vel[1] * vel[1] ) * cl_bob->value;
+	bob = sqrt( vel[0] * vel[0] + vel[1] * vel[1] ) * bobscale;
 	bob = bob * 0.3f + bob * 0.7f * sin(cycle);
 	bob = Q_min( bob, 4.0f );
 	bob = Q_max( bob, -7.0f );
@@ -504,7 +520,7 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 	{
 		int contents, waterDist, waterEntity;
 		vec3_t point;
-		waterDist = cl_waterdist->value;
+		waterDist = V_CvarValue( cl_waterdist, 4.0f );
 
 		if( pparams->hardware )
 		{
@@ -577,7 +593,9 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 	{
 		for( i = 0; i < 3; i++ )
 		{
-			pparams->vieworg[i] += scr_ofsx->value*pparams->forward[i] + scr_ofsy->value*pparams->right[i] + scr_ofsz->value*pparams->up[i];
+			pparams->vieworg[i] += V_CvarValue( scr_ofsx, 0.0f )*pparams->forward[i] +
+				V_CvarValue( scr_ofsy, 0.0f )*pparams->right[i] +
+				V_CvarValue( scr_ofsz, 0.0f )*pparams->up[i];
 		}
 	}
 
@@ -1245,7 +1263,7 @@ void V_GetChasePos( int target, float *cl_angles, float *origin, float *angles )
 
 		origin[2] += 28.0f; // DEFAULT_VIEWHEIGHT - some offset
 
-		V_GetChaseOrigin( angles, origin, cl_chasedist->value, origin );
+		V_GetChaseOrigin( angles, origin, V_CvarValue( cl_chasedist, 112.0f ), origin );
 	}
 
 	v_resetCamera = false;	
