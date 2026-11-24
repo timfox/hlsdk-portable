@@ -550,6 +550,7 @@ private:
 	HSPRITE						m_hsprLogo;
 	int							m_iLogo;
 	int							m_iGcLeanHudLog; /* GameCube quality-0 HUD once-flag */
+	int							m_iGcLeanHudMode; /* Keep Init and Redraw on the same path */
 	client_sprite_t				*m_pSpriteList;
 	int							m_iSpriteCount;
 	int							m_iSpriteCountAllRes;
@@ -640,7 +641,7 @@ public:
 	int Redraw( float flTime, int intermission );
 	int UpdateClientData( client_data_t *cdata, float time );
 
-	CHud() : m_iSpriteCount(0), m_pHudList(NULL) {}  
+	CHud() : m_iGcLeanHudMode(0), m_iSpriteCount(0), m_pHudList(NULL) {}
 	~CHud();			// destructor, frees allocated memory
 
 	// user messages

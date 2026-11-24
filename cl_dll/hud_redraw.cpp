@@ -314,10 +314,7 @@ int CHud::Redraw( float flTime, int intermission )
 	 * would chase null m_rghSprites / DVD stubs and stall Host_Frame. Draw one
 	 * direct-load 320 sheet as New Game HUD proof instead. */
 	{
-		cvar_t *quality = gEngfuncs.pfnGetCvarPointer( "gc_quality" );
-		const int q = quality ? (int)quality->value : 1;
-
-		if( q <= 0 )
+		if( m_iGcLeanHudMode )
 		{
 			int sheet_w, sheet_h;
 
@@ -520,7 +517,7 @@ int CHud::Redraw( float flTime, int intermission )
 
 	m_iHudNumbersYOffset = IsHL25() ? m_iFontHeight * 0.2 : 0;
 
-	if( m_pCvarDraw->value )
+	if( m_pCvarDraw && m_pCvarDraw->value )
 	{
 		HUDLIST *pList = m_pHudList;
 

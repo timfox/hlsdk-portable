@@ -426,6 +426,7 @@ void CHud::Init( void )
 #ifdef __GAMECUBE__
 	// Check for emergency -nohud mode or low visual quality
 	const int quality = GC_HudQuality();
+	m_iGcLeanHudMode = (quality == 0);
 	gEngfuncs.Con_Printf( "Xash3D GameCube: CHud::Init begin quality=%d\n", quality );
 	/* cl_dodhud and the DodHud message: needed by the lean path too. */
 	m_Dod.InitState();
@@ -437,6 +438,8 @@ void CHud::Init( void )
 		m_Spectator.m_pip = gEngfuncs.pfnRegisterVariable( "spec_pip", "0", 0 );
 	if( quality == 0 )
 	{
+		/* The lean HUD never creates the full HUD's draw cvar. */
+		m_pCvarDraw = NULL;
 		/* UpdateClientData still runs the original HUD Think path at quality 0.
 		 * Register original message wrappers and initialize every value it
 		 * dereferences without allocating sprite or HUD-element lists. */
