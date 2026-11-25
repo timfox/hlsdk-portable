@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "dod_mohaa_hud.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,7 +28,8 @@ extern "C" {
 
 enum { DOD_MOHAA_ORIGIN = 0, DOD_MOHAA_ANGLES = 1 };
 enum { DOD_MOHAA_TARGETNAME = 0, DOD_MOHAA_CLASSNAME = 1, DOD_MOHAA_MODEL = 2, DOD_MOHAA_TARGET = 3 };
-enum { DOD_MOHAA_HIDDEN = 0, DOD_MOHAA_NOTSOLID = 1 };
+/* set_flag modes: hide, solidity, and whether damage can affect this entity. */
+enum { DOD_MOHAA_HIDDEN = 0, DOD_MOHAA_NOTSOLID = 1, DOD_MOHAA_TAKEDAMAGE = 2 };
 /* Sound channels, from the ubersound alias's channel name. */
 enum { DOD_MOHAA_CHAN_AUTO = 0, DOD_MOHAA_CHAN_VOICE, DOD_MOHAA_CHAN_ITEM, DOD_MOHAA_CHAN_BODY, DOD_MOHAA_CHAN_WEAPON };
 /* Sound aliases come from maps/<map>.snd, written by mohaa-gc tools/ubersound.py (lines "alias sample volume mindist
@@ -69,6 +71,14 @@ typedef struct DodMohaaBackend {
 	void (*sound)(uint32_t id, const char *sample, int loop, float volume, float attn, int channel);
 	/* At level start, for each sample maps/<map>.snd names. NULL: nothing to precache (host tests). */
 	void (*precache_sound)(const char *sample);
+	/* Scripted TIKI models baked to GoldSrc MDL by tools/mohaa_tiki_model.py. Models are precached
+	   from maps/<map>.models at ServerActivate, before the level script's first frame. */
+	int (*precache_model)(const char *model);
+	/* Set a script_model/script_object to its already-preloaded GoldSrc model. 0 when this TIKI was
+	   not baked/staged for the map; tag sampling still works without a drawable mesh. */
+	int (*set_model)(uint32_t id, const char *tiki);
+	/* Select a named exported sequence on an already-bound script model. */
+	int (*set_animation)(uint32_t id, const char *alias);
 	/* An order to an actor; returns 0 when id is not one. The game sends "movedone" when a walk/run
 	   order arrives and "death" when the actor dies, through Dod_MohaaNotify. NULL: no actors. */
 	int (*actor)(uint32_t id, int order, const float pos[3]);
@@ -96,6 +106,9 @@ typedef struct DodMohaaBackend {
 	void (*view)(uint32_t id, const float angles[3], int add);
 	/* What of every player's HUD to hide: DOD_MOHAA_HUD_* bits, 0 shows it all. */
 	void (*hud)(int hide);
+	/* Scripted huddraw elements and the current objective compass target. NULL: no custom HUD. */
+	void (*hud_draw)(int index, const DodMohaaHudDraw *draw);
+	void (*compass_target)(const float target[3], int visible);
 	/* A shot or blast at point (GoldSrc units): damage what is within radius and fire MOHAA damage triggers
 	   (converted with spawnflags 2, no touch) whose box holds the point. attacker 0: the world. */
 	void (*damage_at)(uint32_t attacker, const float point[3], float radius, float damage);
@@ -121,6 +134,8 @@ typedef struct DodMohaaStats {
 /* Start the map's script if maps/<mapname>.scr exists. Replaces any previous map's VM.
  * memory_budget 0 means unlimited. Returns 1 when a script is running. */
 int Dod_MohaaLevelInit(const DodMohaaBackend *backend, const char *mapname, float now, size_t memory_budget);
+/* Called from ServerActivate, after map entities spawn but before runtime. */
+void Dod_MohaaPrecacheModels(void);
 /* Every server frame: sends "prespawn" then "spawn" to level, runs threads, finishes moves. */
 void Dod_MohaaThink(float now);
 void Dod_MohaaShutdown(void);

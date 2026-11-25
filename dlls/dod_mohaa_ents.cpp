@@ -10,16 +10,26 @@
 #include "dod_mohaa.h"
 #include "dod_mohaa_ents.h"
 #include "shake.h"
+#include "studio.h"
 
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 /* Script memory cap in KiB. MEM1 is tight on GameCube (see docs/MEMORY.md); a level whose
  * scripts do not fit is refused cleanly at load instead of starving the engine. */
 static cvar_t mohaa_script_kb = { "mohaa_script_kb", "384", FCVAR_SERVER };
 static int g_mohaa_cvar_registered;
+static int gmsgMohaaHudDraw;
+static int gmsgMohaaCompass;
+
+void DodGC_MohaaRegisterHudMessages( void )
+{
+	if( !gmsgMohaaHudDraw ) gmsgMohaaHudDraw = REG_USER_MSG( "MohaaHudDraw", -1 );
+	if( !gmsgMohaaCompass ) gmsgMohaaCompass = REG_USER_MSG( "MohaaCompass", -1 );
+}
 
 /* id = edict index (12 bits) | serial number (19 bits): a freed and reused edict does
  * not answer for an old script reference. Bit 31 stays clear: DOD_MOHAA_NODE_ID marks a path node. */
@@ -123,6 +133,141 @@ static void M_SetVec( uint32_t id, int what, const float v[3] )
 		UTIL_SetOrigin( VARS( e ), Vector( v[0], v[1], v[2] ) );
 }
 
+/* Scripted TIKI models baked for this map and precached from its .models manifest. */
+#define MOHAA_SCRIPT_MODEL_LIMIT 32
+static char g_mohaa_script_models[MOHAA_SCRIPT_MODEL_LIMIT][128];
+static int g_mohaa_script_model_count;
+
+static int M_PrecacheModel( const char *path )
+{
+	if( !path || strncmp( path, "models/", 7 ) || strlen( path ) < 12 ||
+	    strcmp( path + strlen( path ) - 4, ".mdl" ) || strstr( path, ".." ) ||
+	    g_mohaa_script_model_count >= MOHAA_SCRIPT_MODEL_LIMIT )
+		return 0;
+	for( int i = 0; i < g_mohaa_script_model_count; i++ )
+		if( !strcmp( g_mohaa_script_models[i], path ) )
+			return 1;
+	if( PRECACHE_MODEL( (char *)path ) <= 0 )
+		return 0;
+	strncpy( g_mohaa_script_models[g_mohaa_script_model_count], path,
+	         sizeof( g_mohaa_script_models[0] ) - 1 );
+	g_mohaa_script_model_count++;
+	return 1;
+}
+
+static int M_SetAnimation( uint32_t id, const char *alias );
+static const char *ActorTik( uint32_t id );
+
+static int M_SetModel( uint32_t id, const char *tiki )
+{
+	edict_t *e = EdictFor( id );
+	const char *classname;
+	const int actor = ActorTik( id ) != NULL;
+	char path[128];
+	size_t n;
+	if( !e || !tiki )
+		return 0;
+	classname = STRING( e->v.classname );
+	if( strcmp( classname, "mohaa_script_model" ) && !actor )
+		return 0;
+	if( !strncmp( tiki, "models/", 7 ) )
+		snprintf( path, sizeof( path ), "%s", tiki );
+	else
+		snprintf( path, sizeof( path ), "models/%s", tiki );
+	n = strlen( path );
+	if( n < 4 || strcmp( path + n - 4, ".tik" ) )
+		return 0;
+	memcpy( path + n - 4, ".mdl", 5 );
+	for( char *p = path; *p; p++ )
+		*p = (char)tolower( (unsigned char)*p );
+	for( int i = 0; i < g_mohaa_script_model_count; i++ )
+		if( !strcmp( g_mohaa_script_models[i], path ) ) {
+			SET_MODEL( e, path );
+			e->v.sequence = 0;
+			e->v.frame = 0;
+			e->v.framerate = 0.0f; /* M_SetAnimation starts the TIKI's idle sequence below */
+			e->v.animtime = gpGlobals->time;
+			if( actor ) {
+				studiohdr_t *header = (studiohdr_t *)GET_MODEL_PTR( e );
+				if( header )
+					for( int group = 0; group < header->numbodyparts && group < 31; group++ )
+						((CBaseAnimating *)e->pvPrivateData)->SetBodygroup( group, 1 );
+			} else {
+				M_SetAnimation( id, "idle" ); /* applies the TIKI init surface state too */
+			}
+			return 1;
+		}
+	return 0; /* tag-carrier TIKIs have no drawable MDL in the manifest */
+}
+
+class CMohaaScriptModel : public CBaseAnimating
+{
+public:
+	int SetScriptAnimation( const char *alias )
+	{
+		const int sequence = LookupSequence( alias );
+		if( sequence < 0 )
+			return 0;
+		pev->sequence = sequence;
+		pev->frame = 0;
+		pev->framerate = 1.0f;
+		studiohdr_t *header = (studiohdr_t *)GET_MODEL_PTR( ENT( pev ) );
+		if( header && sequence < header->numseq )
+		{
+			mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)( (byte *)header + header->seqindex );
+			/* Script TIKI MDLs store their per-alias visible-surface mask in activity. */
+			const unsigned int visible = (unsigned int)sequences[sequence].activity;
+			const int groups = header->numbodyparts < 31 ? header->numbodyparts : 31;
+			for( int group = 0; group < groups; group++ )
+				SetBodygroup( group, ( visible >> group ) & 1 );
+		}
+		ResetSequenceInfo();
+		return 1;
+	}
+
+	void Spawn( void )
+	{
+		pev->movetype = MOVETYPE_NONE;
+		pev->solid = SOLID_NOT;
+		pev->sequence = 0;
+		pev->frame = 0;
+		pev->framerate = 0.0f;
+		UTIL_SetOrigin( pev, pev->origin );
+	}
+};
+LINK_ENTITY_TO_CLASS( mohaa_script_model, CMohaaScriptModel )
+
+static int M_SetAnimation( uint32_t id, const char *alias )
+{
+	edict_t *e = EdictFor( id );
+	if( !e || !alias )
+		return 0;
+	if( !strcmp( STRING( e->v.classname ), "mohaa_script_model" ) ) {
+		CMohaaScriptModel *model = (CMohaaScriptModel *)e->pvPrivateData;
+		return model ? model->SetScriptAnimation( alias ) : 0;
+	}
+	if( ActorTik( id ) ) {
+		CBaseAnimating *model = (CBaseAnimating *)e->pvPrivateData;
+		const int sequence = model ? model->LookupSequence( alias ) : -1;
+		if( sequence < 0 )
+			return 0;
+		e->v.sequence = sequence;
+		e->v.frame = 0;
+		e->v.framerate = 1.0f;
+		e->v.animtime = gpGlobals->time;
+		studiohdr_t *header = (studiohdr_t *)GET_MODEL_PTR( e );
+		if( header && sequence < header->numseq ) {
+			mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)( (byte *)header + header->seqindex );
+			const unsigned int visible = (unsigned int)sequences[sequence].activity;
+			for( int group = 0; group < header->numbodyparts && group < 31; group++ )
+				model->SetBodygroup( group, ( visible >> group ) & 1 );
+		}
+		model->ResetSequenceInfo();
+		return 1;
+	}
+	return 0;
+}
+
 static float M_GetHealth( uint32_t id )
 {
 	edict_t *e = EdictFor( id );
@@ -135,8 +280,6 @@ static void M_SetHealth( uint32_t id, float health )
 	if( e )
 		e->v.health = health;
 }
-
-static const char *ActorTik( uint32_t id );
 
 static const char *M_GetStr( uint32_t id, int what )
 {
@@ -171,6 +314,11 @@ static void M_SetFlag( uint32_t id, int flag, int on )
 			e->v.effects |= EF_NODRAW;
 		else
 			e->v.effects &= ~EF_NODRAW;
+		return;
+	}
+	if( flag == DOD_MOHAA_TAKEDAMAGE )
+	{
+		e->v.takedamage = on ? DAMAGE_YES : DAMAGE_NO;
 		return;
 	}
 	if( on )
@@ -290,6 +438,8 @@ static edict_t *SpawnActorAt( int team, const Vector &origin, float yaw, const c
 	if( targetname && targetname[0] )
 		e->v.targetname = ALLOC_STRING( targetname );
 	ActorTrack( e, team, tik );
+	if( tik )
+		M_SetModel( IdFor( e ), STRING( tik ) );
 	return e;
 }
 
@@ -563,6 +713,37 @@ static void M_Hud( int hide )
 	}
 }
 
+/* Send a complete script HUD slot. Index 255 is reserved for a one-packet clear-all. */
+static void M_HudDraw( int index, const DodMohaaHudDraw *d )
+{
+	if( !gmsgMohaaHudDraw )
+		return;
+	MESSAGE_BEGIN( MSG_ALL, gmsgMohaaHudDraw );
+		WRITE_BYTE( index < 0 ? 255 : index );
+		if( index >= 0 && d ) {
+			WRITE_COORD( d->x ); WRITE_COORD( d->y ); WRITE_COORD( d->w ); WRITE_COORD( d->h );
+			WRITE_BYTE( (int)( d->r * 255.0f + 0.5f ) );
+			WRITE_BYTE( (int)( d->g * 255.0f + 0.5f ) );
+			WRITE_BYTE( (int)( d->b * 255.0f + 0.5f ) );
+			WRITE_BYTE( (int)( d->a * 255.0f + 0.5f ) );
+			WRITE_BYTE( d->align_x ); WRITE_BYTE( d->align_y ); WRITE_BYTE( d->virtual_size );
+			WRITE_STRING( d->text ); WRITE_STRING( d->shader );
+		}
+	MESSAGE_END();
+}
+
+static void M_CompassTarget( const float target[3], int visible )
+{
+	if( !gmsgMohaaCompass )
+		return;
+	MESSAGE_BEGIN( MSG_ALL, gmsgMohaaCompass );
+		WRITE_BYTE( visible != 0 );
+		WRITE_COORD( target ? target[0] : 0.0f );
+		WRITE_COORD( target ? target[1] : 0.0f );
+		WRITE_COORD( target ? target[2] : 0.0f );
+	MESSAGE_END();
+}
+
 /* While held, the player cannot fire either (FL_FROZEN only stops movement). */
 static void CutsceneThink( void )
 {
@@ -625,8 +806,10 @@ static uint32_t M_Spawn( const char *classname, const char *const *keys, const c
 {
 	if( IsActorClass( classname ) )
 		return SpawnActor( classname, keys, values, count );
-	/* MOHAA's script helpers have no GoldSrc class: a point entity holds their place */
-	if( !strcmp( classname, "script_model" ) || !strcmp( classname, "script_origin" ) || !strcmp( classname, "script_object" ) )
+	/* Renderable script models use a CBaseAnimating point entity; origins remain invisible helpers. */
+	if( !strcmp( classname, "script_model" ) || !strcmp( classname, "script_object" ) )
+		classname = "mohaa_script_model";
+	else if( !strcmp( classname, "script_origin" ) )
 		classname = "info_target";
 	/* "spawn models/statweapons/x.tik" (a model as the class, as MOHAA allows) or an empty class: no GoldSrc class has
 	 * such a name, and asking the engine would only log "No spawn function" */
@@ -643,7 +826,7 @@ static uint32_t M_Spawn( const char *classname, const char *const *keys, const c
 	for( int i = 0; i < count; i++ )
 	{
 		if( !strcmp( keys[i], "model" ) )
-			continue;	/* MOHAA .tik models are not converted yet; an unprecached model would abort the server */
+			continue;	/* script model names are applied by the later .model command, after preloading */
 		KeyValueData kvd;
 		kvd.szClassName = (char *)classname;
 		kvd.szKeyName = (char *)keys[i];
@@ -779,6 +962,7 @@ static size_t M_PoolCarve( size_t want, DodMohaaBackend *b )
 
 void DodGC_MohaaLevelInit( void )
 {
+	DodGC_MohaaRegisterHudMessages();
 	if( !g_mohaa_cvar_registered )
 	{
 		CVAR_REGISTER( &mohaa_script_kb );
@@ -804,6 +988,9 @@ void DodGC_MohaaLevelInit( void )
 	b.spawn = M_Spawn;
 	b.sound = M_Sound;
 	b.precache_sound = M_Precache;
+	b.precache_model = M_PrecacheModel;
+	b.set_model = M_SetModel;
+	b.set_animation = M_SetAnimation;
 	b.actor = M_Actor;
 	b.music = M_Music;
 	if( g_music_intro[0] )
@@ -816,11 +1003,15 @@ void DodGC_MohaaLevelInit( void )
 	b.place_player = M_PlacePlayer;
 	b.view = M_View;
 	b.hud = M_Hud;
+	b.hud_draw = M_HudDraw;
+	b.compass_target = M_CompassTarget;
 	b.damage_at = M_DamageAt;
 	g_locked_player = 0;	/* a new map starts everyone free (the last map's VM let go in its shutdown) */
 	g_saved_viewmodel = 0;
 	g_hud_hide = 0;
 	g_nwaiting = 0;	/* the last map's waiting soldiers went with it */
+	g_mohaa_script_model_count = 0;
+	memset( g_mohaa_script_models, 0, sizeof( g_mohaa_script_models ) );
 	memset( g_actors, 0, sizeof( g_actors ) );
 	memset( g_dead, 0, sizeof( g_dead ) );
 	g_next_waiting_check = 0.0f;
@@ -846,6 +1037,11 @@ void DodGC_MohaaLevelInit( void )
 		ALERT( at_console, "mohaa: running maps/%s.scr (budget %u KiB, %u KiB in the map arena in %d piece%s, the rest from the heap)\n",
 			STRING( gpGlobals->mapname ), (unsigned)( budget / 1024u ), (unsigned)( arena / 1024u ), pieces, pieces == 1 ? "" : "s" );
 	}
+}
+
+void DodGC_MohaaPrecacheModels( void )
+{
+	Dod_MohaaPrecacheModels();
 }
 
 void DodGC_MohaaTrigger( edict_t *e, edict_t *activator )
@@ -878,5 +1074,7 @@ void DodGC_MohaaEntityEvent( edict_t *e, const char *event )
 		Dod_MohaaNotify( id, event );
 	/* mohaa-gc's converter puts a MOHAA trigger's setthread label in netname */
 	if( id && !strcmp( event, "trigger" ) && e->v.netname && !strncmp( STRING( e->v.classname ), "trigger_", 8 ) )
+	{
 		Dod_MohaaRunThread( STRING( e->v.netname ), id );
+	}
 }

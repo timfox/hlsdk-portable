@@ -342,6 +342,7 @@ int CHud::Redraw( float flTime, int intermission )
 			/* MOHAA uses its Pak1 HUD art instead of the Half-Life sprite sheet. */
 			if( GC_DrawMohaaHud( m_Health.m_iHealth, m_Ammo.GetLeanClip() ) )
 			{
+				m_Dod.DrawMohaa( flTime );
 				if( m_Menu.m_fMenuDisplayed )
 					m_Menu.Draw( flTime );
 				return 1;
@@ -517,6 +518,16 @@ int CHud::Redraw( float flTime, int intermission )
 
 	m_iHudNumbersYOffset = IsHL25() ? m_iFontHeight * 0.2 : 0;
 
+#ifdef __GAMECUBE__
+	/* MOHAA has its own retail Pak1 HUD; never fall through to HL sprites. */
+	if( HUD_IsGame( "mohaa" ) )
+	{
+		GC_DrawMohaaHud( m_Health.m_iHealth, m_Ammo.GetLeanClip() );
+		m_Dod.DrawMohaa( flTime );
+		if( m_Menu.m_fMenuDisplayed ) m_Menu.Draw( flTime );
+		return 1;
+	}
+#endif
 	if( m_pCvarDraw && m_pCvarDraw->value )
 	{
 		HUDLIST *pList = m_pHudList;

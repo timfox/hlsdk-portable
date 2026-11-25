@@ -10,6 +10,7 @@
 #include "dod_hud.h"
 #include "dod_hud_retail.h"
 #include "dod_hud_geom.h"
+#include "dod_mohaa_hud.h"
 
 class CHudDod : public CHudBase
 {
@@ -23,10 +24,13 @@ public:
 	/* The retail HUD, for the lean tier's Redraw: returns 1 when it drew and
 	 * the caller should skip its own HUD. */
 	int DrawRetail( float flTime );
+	int DrawMohaa( float flTime );
 	int MsgFunc_DodHud( const char *pszName, int iSize, void *pbuf );
 	int MsgFunc_DodBoard( const char *pszName, int iSize, void *pbuf );
 	int MsgFunc_DodVoice( const char *pszName, int iSize, void *pbuf );
 	int MsgFunc_DodKill( const char *pszName, int iSize, void *pbuf );
+	int MsgFunc_MohaaHudDraw( const char *pszName, int iSize, void *pbuf );
+	int MsgFunc_MohaaCompass( const char *pszName, int iSize, void *pbuf );
 	/* A modal panel is up (team/class menu, voice menu, scoreboard, chat prompt): the kill feed and chat lines step aside
 	 * so nothing draws over anything else (see dod_hud_geom.h). */
 	int Modal( void );
@@ -35,7 +39,14 @@ private:
 	void DrawBoard( void );
 	void DrawVoice( void );
 	void DrawKills( void );
+	void ClearMohaaHud( void );
 	struct KillLine { char killer[32], victim[32], weapon[24]; int killer_team, victim_team; float time; };
+	struct MohaaHudSlot {
+		DodMohaaHudDraw draw;
+		HSPRITE shader;
+		unsigned char shader_tried;
+		char shader_name[DOD_MOHAA_HUD_SHADER];
+	};
 	KillLine m_kills[5];	/* newest last */
 	int m_nKills;
 	char m_szVoice[200];	/* voice menu lines from the DodVoice message */
@@ -55,6 +66,14 @@ private:
 	int m_fDrawLogged;
 	char m_szLoggedWeapon[32];
 	unsigned m_fSheetTried;	/* on-use sheets already attempted (bit per sheet) */
+	/* Retain all retail slot indices without reserving a full draw record for
+	 * every slot in the GameCube client DLL's MEM1 BSS. */
+	MohaaHudSlot *m_mohaaHud[DOD_MOHAA_HUD_DRAW_COUNT];
+	HSPRITE m_hMohaaCompassBack, m_hMohaaCompassFace, m_hMohaaCompassNeedle, m_hMohaaCompassObjective;
+	float m_mohaaCompassTarget[3];
+	int m_mohaaCompassHasTarget;
+	int m_mohaaCompassTried;
+	float m_flMohaaHintUntil;
 	cvar_t *m_pCvar;
 };
 

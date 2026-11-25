@@ -218,7 +218,11 @@ static struct {
 	char level_script[128];
 	int started;              /* main has run (it waits for the first frame: entities spawn after the VM) */
 	size_t budget;
-	char objectives[8][96];	/* addobjective texts, by index 1..8 */	/* maps/<map>.scr, where a trigger's setthread label lives */
+	struct { char text[96]; int status, has_pos; float pos[3]; } objectives[8];
+	int current_objective;
+	/* Most missions use only a few HUD slots. Keep the retail 0..254 index
+	 * range while allocating only the slots a script actually touches. */
+	DodMohaaHudDraw *hud_draw[DOD_MOHAA_HUD_DRAW_COUNT];
 	/* path nodes, and the soldiers walking them: a route is the goal plus the node it heads for now */
 	MohaaPaths paths;
 	int path_links;
@@ -234,6 +238,28 @@ static struct {
 	int drawhud_off;          /* "drawhud 0" */
 	int hud_sent;             /* DOD_MOHAA_HUD_* bits last given to the backend, -1 none yet */
 } S;
+
+static DodMohaaHudDraw *hud_draw_slot(int index, int create)
+{
+	DodMohaaHudDraw *draw;
+	if (index < 0 || index >= DOD_MOHAA_HUD_DRAW_COUNT)
+		return NULL;
+	draw = S.hud_draw[index];
+	if (!draw && create) {
+		draw = (DodMohaaHudDraw *)calloc(1, sizeof(*draw));
+		S.hud_draw[index] = draw;
+	}
+	return draw;
+}
+
+static void hud_draw_reset(void)
+{
+	int i;
+	for (i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++) {
+		free(S.hud_draw[i]);
+		S.hud_draw[i] = NULL;
+	}
+}
 
 static DodCine *cine(uint32_t id, int create);
 static int is_player(uint32_t id);
@@ -578,6 +604,8 @@ static int c_hide(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_HIDDEN, 1)
 static int c_show(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_HIDDEN, 0); return 0; }
 static int c_notsolid(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_NOTSOLID, 1); return 0; }
 static int c_solid(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_NOTSOLID, 0); return 0; }
+static int c_nodamage(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_TAKEDAMAGE, 0); return 0; }
+static int c_takedamage(ms_call *c) { S.be.set_flag(target_id(c), DOD_MOHAA_TAKEDAMAGE, 1); return 0; }
 
 static int c_remove(ms_call *c)
 {
@@ -1392,11 +1420,20 @@ static const char *anim_name(ms_call *c, int i, char *buf, size_t size)
 static int c_model(ms_call *c)
 {
 	char buf[128];
-	DodCine *k = cine(target_id(c), 1);
+	const uint32_t id = target_id(c);
+	DodCine *k = cine(id, 1);
+	const char *name = anim_name(c, 0, buf, sizeof(buf));
+	const char *classname = valid(id) && S.be.get_str ? S.be.get_str(id, DOD_MOHAA_CLASSNAME) : "";
+	const char *model = valid(id) && S.be.get_str ? S.be.get_str(id, DOD_MOHAA_MODEL) : "";
 	if (k) {
-		k->model = MohaaTags_Model(&S.tags, MohaaTags_Hash(anim_name(c, 0, buf, sizeof(buf))));
+		k->model = MohaaTags_Model(&S.tags, MohaaTags_Hash(name));
 		k->anim = 0;
 	}
+	/* The tag-carrier path TIKIs have no drawable mesh. The backend accepts only
+	   script models and actors listed in this map's .models precache manifest. */
+	if (S.be.set_model && valid(id) &&
+	    (!strcmp(classname, "mohaa_script_model") || strstr(model, ".tik")))
+		S.be.set_model(id, name);
 	return 0;
 }
 
@@ -1404,11 +1441,24 @@ static int c_model(ms_call *c)
 static int c_anim(ms_call *c)
 {
 	char buf[96];
-	DodCine *k = cine(target_id(c), 1);
+	const uint32_t id = target_id(c);
+	DodCine *k = cine(id, 1);
 	float len;
+	const char *alias = anim_name(c, 0, buf, sizeof(buf));
+	const char *classname = valid(id) && S.be.get_str ? S.be.get_str(id, DOD_MOHAA_CLASSNAME) : "";
+	const char *model = valid(id) && S.be.get_str ? S.be.get_str(id, DOD_MOHAA_MODEL) : "";
+	if (S.be.set_animation && valid(id) &&
+	    (!strcmp(classname, "mohaa_script_model") || !strcmp(classname, "dod_grunt") || strstr(model, ".tik"))) {
+		if (!S.be.set_animation(id, alias)) {
+			char msg[192];
+			snprintf(msg, sizeof(msg), "mohaa: animation '%s' could not be applied to %s\n",
+				 alias, model && *model ? model : classname);
+			S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
+		}
+	}
 	if (!k)
 		return 0;
-	k->anim = MohaaTags_Hash(anim_name(c, 0, buf, sizeof(buf)));
+	k->anim = MohaaTags_Hash(alias);
 	len = MohaaTags_Length(&S.tags, k->model, k->anim);
 	k->anim_start = S.now;
 	k->anim_end = S.now + (len >= 0.0f ? len : DOD_MOHAA_ANIM_DEFAULT);
@@ -1717,23 +1767,141 @@ static int c_setcvar(ms_call *c)
 	return 0;
 }
 
-/* "addobjective <index> <state> <text> [location]" keeps the text; "setcurrentobjective <index>" shows it */
+/* "addobjective <index> <state> <text> [location]" keeps the text and map-space target. */
 static int c_addobjective(ms_call *c)
 {
 	const int i = ms_arg_int(c, 0);
-	if (i >= 1 && i <= 8 && ms_argc(c) >= 3)
-		snprintf(S.objectives[i - 1], sizeof(S.objectives[0]), "%s", ms_arg_string(c, 2));
+	if (i >= 1 && i <= 8 && ms_argc(c) >= 3) {
+		float raw[3];
+		int k;
+		snprintf(S.objectives[i - 1].text, sizeof(S.objectives[0].text), "%s", ms_arg_string(c, 2));
+		S.objectives[i - 1].status = ms_arg_int(c, 1);
+		S.objectives[i - 1].has_pos = ms_argc(c) >= 4;
+		if (S.objectives[i - 1].has_pos) {
+			ms_arg_vector(c, 3, raw);
+			for (k = 0; k < 3; k++)
+				S.objectives[i - 1].pos[k] = raw[k];
+		}
+		if (S.current_objective == i - 1 && S.be.compass_target) {
+			float pos[3] = {0, 0, 0};
+			if (S.objectives[i - 1].has_pos)
+				scale_in(S.objectives[i - 1].pos, pos);
+			S.be.compass_target(pos, S.objectives[i - 1].status == 2 && S.objectives[i - 1].has_pos);
+		}
+	}
 	return 0;
 }
 
 static int c_setcurrentobjective(ms_call *c)
 {
 	const int i = ms_arg_int(c, 0);
-	if (i >= 1 && i <= 8 && S.objectives[i - 1][0]) {
+	if (i >= 1 && i <= 8 && S.objectives[i - 1].text[0]) {
 		char msg[128];
-		snprintf(msg, sizeof(msg), "Objective: %s", S.objectives[i - 1]);
+		float pos[3] = {0, 0, 0};
+		S.current_objective = i - 1;
+		if (S.objectives[i - 1].has_pos)
+			scale_in(S.objectives[i - 1].pos, pos);
+		if (S.be.compass_target)
+			S.be.compass_target(pos, S.objectives[i - 1].status == 2 && S.objectives[i - 1].has_pos);
+		snprintf(msg, sizeof(msg), "Objective: %s", S.objectives[i - 1].text);
 		S.be.print(DOD_MOHAA_PRINT_CENTER, msg);
 	}
+	return 0;
+}
+
+/* Retail mission scripts move the compass target with set_objective_pos. The
+ * argument is normally a vector, though some campaigns pass an entity. */
+static int c_set_objective_pos(ms_call *c)
+{
+	const ms_value *arg = ms_arg(c, 0);
+	float raw[3] = {0, 0, 0};
+	float pos[3] = {0, 0, 0};
+	int visible = 1;
+	if (arg->type == MS_ENTITY) {
+		if (!S.be.get_vec || (S.be.valid && !S.be.valid(arg->u.id)))
+			visible = 0;
+		else
+			S.be.get_vec(arg->u.id, DOD_MOHAA_ORIGIN, raw);
+	} else if (arg->type == MS_NIL || arg->type == MS_NULL) {
+		visible = 0;
+	} else {
+		ms_arg_vector(c, 0, raw);
+	}
+	if (visible)
+		scale_in(raw, pos);
+	if (S.be.compass_target)
+		S.be.compass_target(pos, visible);
+	return 0;
+}
+
+static int hud_align_x(const char *name)
+{
+	if (name && (!strcmp(name, "center") || !strcmp(name, "middle")))
+		return DOD_MOHAA_HUD_ALIGN_CENTER;
+	if (name && !strcmp(name, "right"))
+		return DOD_MOHAA_HUD_ALIGN_RIGHT;
+	return DOD_MOHAA_HUD_ALIGN_LEFT;
+}
+
+static int hud_align_y(const char *name)
+{
+	if (name && (!strcmp(name, "center") || !strcmp(name, "middle")))
+		return DOD_MOHAA_HUD_ALIGN_MIDDLE;
+	if (name && !strcmp(name, "bottom"))
+		return DOD_MOHAA_HUD_ALIGN_BOTTOM;
+	return DOD_MOHAA_HUD_ALIGN_TOP;
+}
+
+/* MOHAA's retail scripts use huddraw slots for contextual hints, overlays and status text. */
+static int c_huddraw(ms_call *c)
+{
+	const int index = ms_arg_int(c, 0);
+	DodMohaaHudDraw *d;
+	const char *op = ms_call_name(c);
+	if (index < 0 || index >= DOD_MOHAA_HUD_DRAW_COUNT)
+		return 0;
+	d = hud_draw_slot(index, 1);
+	if (!d)
+		return 0;
+	if (!d->initialized) {
+		d->r = d->g = d->b = d->a = 1.0f;
+		d->align_x = DOD_MOHAA_HUD_ALIGN_LEFT;
+		d->align_y = DOD_MOHAA_HUD_ALIGN_TOP;
+		d->virtual_size = 1;
+		d->initialized = 1;
+	}
+	if (!strcmp(op, "huddraw_string")) {
+		snprintf(d->text, sizeof(d->text), "%s", ms_arg_string(c, 1));
+	} else if (!strcmp(op, "huddraw_shader")) {
+		snprintf(d->shader, sizeof(d->shader), "%s", ms_arg_string(c, 1));
+	} else if (!strcmp(op, "huddraw_rect")) {
+		if (ms_argc(c) >= 5) {
+			d->x = ms_arg_float(c, 1); d->y = ms_arg_float(c, 2);
+			d->w = ms_arg_float(c, 3); d->h = ms_arg_float(c, 4);
+		}
+	} else if (!strcmp(op, "huddraw_align")) {
+		d->align_x = hud_align_x(ms_arg_string(c, 1));
+		d->align_y = hud_align_y(ms_arg_string(c, 2));
+	} else if (!strcmp(op, "huddraw_color")) {
+		if (ms_argc(c) >= 4) {
+			d->r = ms_arg_float(c, 1); d->g = ms_arg_float(c, 2); d->b = ms_arg_float(c, 3);
+			if (d->r > 1.0f || d->g > 1.0f || d->b > 1.0f) {
+				d->r /= 255.0f; d->g /= 255.0f; d->b /= 255.0f;
+			}
+			if (d->r < 0.0f) d->r = 0.0f; if (d->r > 1.0f) d->r = 1.0f;
+			if (d->g < 0.0f) d->g = 0.0f; if (d->g > 1.0f) d->g = 1.0f;
+			if (d->b < 0.0f) d->b = 0.0f; if (d->b > 1.0f) d->b = 1.0f;
+		}
+	} else if (!strcmp(op, "huddraw_alpha")) {
+		d->a = ms_arg_float(c, 1);
+		if (d->a > 1.0f) d->a /= 255.0f;
+		if (d->a < 0.0f) d->a = 0.0f;
+		if (d->a > 1.0f) d->a = 1.0f;
+	} else if (!strcmp(op, "huddraw_virtualsize")) {
+		d->virtual_size = ms_arg_int(c, 1) != 0;
+	}
+	if (S.be.hud_draw)
+		S.be.hud_draw(index, d);
 	return 0;
 }
 
@@ -1874,6 +2042,40 @@ static int c_centerprint(ms_call *c)
 	return 0;
 }
 
+/* iprintlnbold is the retail mission-script hint command. HudText is not part
+ * of the GameCube client DLL, so route the hint through its script HUD slot. */
+static int c_iprintlnbold(ms_call *c)
+{
+	DodMohaaHudDraw *d = hud_draw_slot(DOD_MOHAA_HUD_HINT_INDEX, 1);
+	size_t out = 0;
+	int arg;
+	if (!d)
+		return 0;
+	/* Retail MOHAA presents gameplay tips as a left-aligned line beneath the
+	 * compass, rather than a center-screen notification. */
+	/* Retail places this instruction beneath the compass. Coordinates are in
+	 * 640x480 HUD space and scaled by the client for the GameCube viewport. */
+	d->x = 15.0f; d->y = 86.0f; d->w = d->h = 0.0f;
+	d->r = d->g = d->b = d->a = 1.0f;
+	d->align_x = DOD_MOHAA_HUD_ALIGN_LEFT;
+	d->align_y = DOD_MOHAA_HUD_ALIGN_TOP;
+	d->virtual_size = 1;
+	d->initialized = 1;
+	d->shader[0] = 0;
+	/* Retail scripts build some hints from several localized text fragments and
+	 * the current key binding. Match print_args(): concatenate arguments as-is. */
+	for (arg = 0; arg < ms_argc(c) && out + 1 < sizeof(d->text); arg++) {
+		const char *src = ms_arg_string(c, arg);
+		while (src && *src && out + 1 < sizeof(d->text)) {
+			d->text[out++] = *src++;
+		}
+	}
+	d->text[out] = 0;
+	if (S.be.hud_draw)
+		S.be.hud_draw(DOD_MOHAA_HUD_HINT_INDEX, d);
+	return 0;
+}
+
 static void register_commands(ms_vm *vm)
 {
 	static const struct { const char *name; unsigned on; ms_cmd_fn fn; } table[] = {
@@ -1948,6 +2150,7 @@ static void register_commands(ms_vm *vm)
 		{"setcvar", MS_ON_THREAD, c_setcvar},
 		{"addobjective", MS_ON_THREAD, c_addobjective},
 		{"setcurrentobjective", MS_ON_THREAD, c_setcurrentobjective},
+		{"set_objective_pos", MS_ON_THREAD | MS_ON_ENTITY, c_set_objective_pos},
 		{"lighton", MS_ON_ENTITY, c_ignored},
 		{"light", MS_ON_ENTITY, c_ignored},
 		/* animation, TIKI models, attachment, vehicles and turrets, weapons and inventory: none of it exists on the
@@ -1958,8 +2161,8 @@ static void register_commands(ms_vm *vm)
 		{"forcelegsstate", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"gren_awareness", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"holster", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"nodamage", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"takedamage", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"nodamage", MS_ON_ENTITY | MS_ON_THREAD, c_nodamage},
+		{"takedamage", MS_ON_ENTITY | MS_ON_THREAD, c_takedamage},
 		{"scale", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"setplayerusable", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"threatbias", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
@@ -1985,14 +2188,14 @@ static void register_commands(ms_vm *vm)
 		{"dontdropweapons", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"unholster", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"detach", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		/* scripted HUD elements (m6l1a's mg42 overlay): there is no matching HUD element on the GoldSrc side yet */
-		{"huddraw_shader", MS_ON_THREAD, c_ignored},
-		{"huddraw_align", MS_ON_THREAD, c_ignored},
-		{"huddraw_rect", MS_ON_THREAD, c_ignored},
-		{"huddraw_virtualsize", MS_ON_THREAD, c_ignored},
-		{"huddraw_color", MS_ON_THREAD, c_ignored},
-		{"huddraw_alpha", MS_ON_THREAD, c_ignored},
-		{"huddraw_string", MS_ON_THREAD, c_ignored},
+		/* scripted HUD elements (hints, compass overlays and the m6l1a mg42 overlay) */
+		{"huddraw_shader", MS_ON_THREAD, c_huddraw},
+		{"huddraw_align", MS_ON_THREAD, c_huddraw},
+		{"huddraw_rect", MS_ON_THREAD, c_huddraw},
+		{"huddraw_virtualsize", MS_ON_THREAD, c_huddraw},
+		{"huddraw_color", MS_ON_THREAD, c_huddraw},
+		{"huddraw_alpha", MS_ON_THREAD, c_huddraw},
+		{"huddraw_string", MS_ON_THREAD, c_huddraw},
 		{"huddraw_font", MS_ON_THREAD, c_ignored},
 		{"lightoff", MS_ON_ENTITY, c_ignored},
 		{"lightradius", MS_ON_ENTITY, c_ignored},
@@ -2005,6 +2208,8 @@ static void register_commands(ms_vm *vm)
 		{"trigger", MS_ON_THREAD, c_trigger},
 		{"spawn", MS_ON_THREAD, c_spawn},
 		{"centerprint", MS_ON_THREAD, c_centerprint},
+		{"iprintlnbold", MS_ON_THREAD, c_iprintlnbold},
+		{"iprintlnbold_noloc", MS_ON_THREAD, c_iprintlnbold},
 		{"queryturretslotentity", MS_ON_ENTITY, c_queryturretslotentity},
 		{"drive", MS_ON_ENTITY, c_drive},
 		{"modifydrive", MS_ON_ENTITY, c_modifydrive},
@@ -2032,6 +2237,11 @@ static void register_commands(ms_vm *vm)
 
 void Dod_MohaaShutdown(void)
 {
+	static const float no_target[3] = {0, 0, 0};
+	if (S.be.hud_draw)
+		S.be.hud_draw(-1, NULL);
+	if (S.be.compass_target)
+		S.be.compass_target(no_target, 0);
 	if (S.vm)
 		ms_destroy(S.vm);
 	S.vm = NULL;
@@ -2045,6 +2255,8 @@ void Dod_MohaaShutdown(void)
 	S.mood = S.fallback = -1;
 	S.cue[0] = 0;
 	memset(S.objectives, 0, sizeof(S.objectives));
+	S.current_objective = -1;
+	hud_draw_reset();
 	MohaaPaths_Free(&S.paths);
 	S.path_links = 0;
 	memset(S.routes, 0, sizeof(S.routes));
@@ -2068,6 +2280,8 @@ void Dod_MohaaDropPool(void)
 	/* the region is gone (or about to be reused): forget everything in it without freeing */
 	S.vm = NULL;
 	S.sounds = NULL;
+	memset(&S.paths, 0, sizeof(S.paths));
+	S.path_links = 0;
 	memset(&S.tags, 0, sizeof(S.tags));
 	Dod_MohaaShutdown();   /* frees the overflow blocks on the heap too */
 	S.be.alloc = default_alloc;
@@ -2099,17 +2313,62 @@ static void tags_load(const char *mapname)
 	char path[128], msg[320];
 	size_t len = 0;
 	char *data;
+	int arena_data = 0;
 	snprintf(path, sizeof(path), "maps/%s.tags", mapname);
 	data = S.be.load_file(path, &len);
 	if (!data)
 		return;
+	/* A large MTAG cannot fit in the fragmented engine heap on maps like m1l1. The baker
+	 * writes MTGC plus small numbered pieces; assemble them in the reserved script arena. */
+	if (len >= 20 && !memcmp(data, "MTGC", 4)) {
+		const unsigned char *h = (const unsigned char *)data;
+		uint32_t version = (uint32_t)h[4] | ((uint32_t)h[5] << 8) | ((uint32_t)h[6] << 16) | ((uint32_t)h[7] << 24);
+		uint32_t total = (uint32_t)h[8] | ((uint32_t)h[9] << 8) | ((uint32_t)h[10] << 16) | ((uint32_t)h[11] << 24);
+		uint32_t chunk = (uint32_t)h[12] | ((uint32_t)h[13] << 8) | ((uint32_t)h[14] << 16) | ((uint32_t)h[15] << 24);
+		uint32_t count = (uint32_t)h[16] | ((uint32_t)h[17] << 8) | ((uint32_t)h[18] << 16) | ((uint32_t)h[19] << 24);
+		char *manifest = data, *assembled = NULL;
+		int ok = version == 1 && total > 0 && total <= 4u * 1024u * 1024u && chunk >= 512 && chunk <= 16384 &&
+			count == (total + chunk - 1) / chunk;
+		if (ok)
+			assembled = (char *)S.be.alloc(NULL, 0, total);
+		if (!assembled)
+			ok = 0;
+		if (ok) {
+			for (uint32_t i = 0, offset = 0; i < count; i++) {
+				char part_path[160];
+				size_t part_len = 0;
+				char *part;
+				snprintf(part_path, sizeof(part_path), "maps/%s.tags.%03u", mapname, (unsigned)i);
+				part = S.be.load_file(part_path, &part_len);
+				if (!part || part_len != (size_t)((total - offset) < chunk ? total - offset : chunk)) {
+					ok = 0;
+					if (part && S.be.free_file) S.be.free_file(part);
+					break;
+				}
+				memcpy(assembled + offset, part, part_len);
+				offset += (uint32_t)part_len;
+				if (S.be.free_file) S.be.free_file(part);
+			}
+		}
+		if (S.be.free_file) S.be.free_file(manifest);
+		if (!ok) {
+			if (assembled) S.be.alloc(assembled, total, 0);
+			S.be.print(DOD_MOHAA_PRINT_CONSOLE, "mohaa: tag chunks are incomplete or out of memory\n");
+			return;
+		}
+		data = assembled;
+		len = total;
+		arena_data = 1;
+	}
 	if (MohaaTags_Load(&S.tags, data, len, S.be.alloc))
 		snprintf(msg, sizeof(msg), "mohaa: %s: %d models with tags, %d animation lengths, %u KB\n", path,
 			S.tags.nmodels, S.tags.ndur, (unsigned)(S.tags.size / 1024u));
 	else
 		snprintf(msg, sizeof(msg), "mohaa: %s is unreadable or did not fit, cutscene tags sit at entity origins\n", path);
 	S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
-	if (S.be.free_file)
+	if (arena_data)
+		S.be.alloc(data, len, 0);
+	else if (S.be.free_file)
 		S.be.free_file(data);
 }
 
@@ -2118,24 +2377,104 @@ static void nodes_load(const char *mapname)
 	char path[128], msg[256];
 	size_t len = 0;
 	char *text;
-	int i, k, traces = 0;
+	int i, k, traces = 0, loaded;
 	snprintf(path, sizeof(path), "maps/%s.nodes", mapname);
 	text = S.be.load_file(path, &len);
-	if (!text)
+	if (!text) {
+		snprintf(msg, sizeof(msg), "mohaa: could not load path nodes %s\n", path);
+		S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
 		return;
-	MohaaPaths_Load(&S.paths, text, len);
-	MohaaPaths_Keys(text, len, S.paths.count, node_key, NULL);
+	}
+	loaded = MohaaPaths_Load(&S.paths, text, len, S.be.alloc);
+	if (loaded > 0)
+		MohaaPaths_Keys(text, len, S.paths.count, node_key, NULL);
 	if (S.be.free_file)
 		S.be.free_file(text);
+	if (loaded < 0) {
+		const size_t per_node = sizeof(float) * 4 + sizeof(uint32_t) +
+			sizeof(unsigned short) * (MOHAA_PATH_LINKS + 3);
+		snprintf(msg, sizeof(msg), "mohaa: path node allocation failed for %d nodes (%u bytes, file %u bytes)\n",
+			-loaded, (unsigned)(per_node * (size_t)-loaded), (unsigned)len);
+		S.be.print(DOD_MOHAA_PRINT_ERROR, msg);
+	}
 	if (S.be.walkable && S.paths.count > 1)
 		traces = MohaaPaths_Link(&S.paths, walk_test, NULL, MOHAA_PATH_REACH);
 	for (i = 0; i < S.paths.count; i++)
 		for (k = 0; k < MOHAA_PATH_LINKS && S.paths.link[i][k] != MOHAA_PATH_NONE; k++)
 			S.path_links++;
 	S.path_links /= 2;
-	snprintf(msg, sizeof(msg), "mohaa: %d path nodes from %s, %d links (%d walk tests)\n", S.paths.count, path,
-		S.path_links, traces);
+	if (!loaded)
+		snprintf(msg, sizeof(msg), "mohaa: 0 path nodes parsed from %s (%u bytes)\n", path, (unsigned)len);
+	else if (loaded > 0)
+		snprintf(msg, sizeof(msg), "mohaa: %d path nodes from %s, %d links (%d walk tests)\n", S.paths.count, path,
+			S.path_links, traces);
+	else
+		return;
 	S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
+}
+
+/* The script VM is created before map activation, but model precaching must wait until ServerActivate:
+   the game DLL then knows all map models and the engine promotes only precached models to its studio arena. */
+void Dod_MohaaPrecacheModels(void)
+{
+	char path[128], line[128];
+	size_t len = 0, at = 0;
+	char *text;
+	int loaded = 0;
+	if (!S.level_script[0] || !S.be.load_file || !S.be.precache_model)
+		return;
+	if (snprintf(path, sizeof(path), "%s", S.level_script) >= (int)sizeof(path))
+		return;
+	{
+		char *ext = strrchr(path, '.');
+		if (!ext || strcmp(ext, ".scr"))
+			return;
+		snprintf(ext, sizeof(path) - (size_t)(ext - path), ".models");
+	}
+	text = S.be.load_file(path, &len);
+	if (!text)
+		return;
+	while (at < len) {
+		size_t n = 0;
+		int too_long = 0;
+		while (at < len && text[at] != '\n') {
+			if (n + 1 < sizeof(line))
+				line[n++] = text[at];
+			else
+				too_long = 1;
+			at++;
+		}
+		if (at < len)
+			at++;
+		line[n] = 0;
+		while (n && (line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t'))
+			line[--n] = 0;
+		{
+			char *first = line;
+			size_t first_len;
+			while (*first == ' ' || *first == '\t')
+				first++;
+			if (too_long || !*first || *first == '#' || *first == '/')
+				continue;
+			first_len = strlen(first);
+			if (strncmp(first, "models/", 7) || first_len < 12 ||
+			    strcmp(first + first_len - 4, ".mdl") || strstr(first, "..")) {
+				S.be.print(DOD_MOHAA_PRINT_ERROR, "mohaa: ignored invalid model in precache manifest\n");
+				continue;
+			}
+			if (S.be.precache_model(first))
+				loaded++;
+			else
+				S.be.print(DOD_MOHAA_PRINT_ERROR, "mohaa: could not precache a scripted model\n");
+		}
+	}
+	if (S.be.free_file)
+		S.be.free_file(text);
+	if (loaded) {
+		char msg[128];
+		snprintf(msg, sizeof(msg), "mohaa: pre-cached %d scripted models from %s\n", loaded, path);
+		S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
+	}
 }
 
 int Dod_MohaaLevelInit(const DodMohaaBackend *backend, const char *mapname, float now, size_t memory_budget)
@@ -2150,6 +2489,12 @@ int Dod_MohaaLevelInit(const DodMohaaBackend *backend, const char *mapname, floa
 	if (!backend || !mapname || !*mapname)
 		return 0;
 	S.be = *backend;
+	if (S.be.hud_draw)
+		S.be.hud_draw(-1, NULL);
+	if (S.be.compass_target) {
+		static const float no_target[3] = {0, 0, 0};
+		S.be.compass_target(no_target, 0);
+	}
 	if (!S.be.alloc) {
 		if (S.be.pool && MohaaPool_Init(&g_pool, S.be.pool, S.be.pool_size)) {
 			int r;
@@ -2237,10 +2582,13 @@ void Dod_MohaaThink(float now)
 	level.type = MS_LEVEL;
 	start_main();
 	/* MOHAA level scripts wait for these before touching the world */
-	if (S.ticks == 0)
+	if (S.ticks == 0) {
+		S.be.print(DOD_MOHAA_PRINT_CONSOLE, "mohaa: signal prespawn\n");
 		ms_notify(S.vm, &level, "prespawn");
-	else if (S.ticks == 1)
+	} else if (S.ticks == 1) {
+		S.be.print(DOD_MOHAA_PRINT_CONSOLE, "mohaa: signal spawn\n");
 		ms_notify(S.vm, &level, "spawn");
+	}
 	S.ticks++;
 	for (i = 0; i < DOD_MOHAA_MAX_MOVERS && S.vm; i++) {
 		DodMover *m = &S.movers[i];

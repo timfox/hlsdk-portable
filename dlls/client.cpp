@@ -750,6 +750,7 @@ void ServerDeactivate( void )
 }
 
 void DodGC_PrecacheTeamBodies( void );
+void DodGC_MohaaPrecacheModels( void );
 void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 {
 	int		i;
@@ -759,6 +760,9 @@ void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 
 	// Every call to ServerActivate should be matched by a call to ServerDeactivate
 	g_serveractive = 1;
+#ifdef __GAMECUBE__
+	DodGC_MohaaPrecacheModels();
+#endif
 #ifdef __GAMECUBE__
 	DodGC_PrecacheTeamBodies();
 #endif

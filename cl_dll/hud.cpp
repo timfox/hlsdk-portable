@@ -984,7 +984,13 @@ int HUD_IsGame( const char *game )
 	gamedir = gEngfuncs.pfnGetGameDirectory();
 	if( gamedir && gamedir[0] )
 	{
-		COM_FileBase( gamedir, gd );
+		const char *base = gamedir;
+		const char *slash = strrchr( gamedir, '/' );
+		const char *backslash = strrchr( gamedir, '\\' );
+		if( slash && ( !backslash || slash > backslash ) ) base = slash + 1;
+		else if( backslash ) base = backslash + 1;
+		strncpy( gd, base, sizeof( gd ) - 1 );
+		gd[ sizeof( gd ) - 1 ] = 0;
 		if( !stricmp( gd, game ) )
 			return 1;
 	}
