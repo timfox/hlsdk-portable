@@ -117,6 +117,68 @@ BOOL CGameRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeap
 }
 
 //=========================================================
+// Story mode (skill 0): Easy, softened for playing through
+// the story. Hostile monsters have less health, the player
+// takes half damage, and health and armor pickups give twice
+// as much. Player weapons and allies keep their Easy values.
+//=========================================================
+#define STORY_MONSTER_HEALTH_SCALE	0.6f
+#define STORY_PLAYER_DAMAGE_SCALE	0.5f
+#define STORY_PICKUP_SCALE		2.0f
+
+static void StorySkillData( void )
+{
+	float *const monsterHealth[] =
+	{
+		&gSkillData.agruntHealth,
+		&gSkillData.apacheHealth,
+		&gSkillData.bullsquidHealth,
+		&gSkillData.gargantuaHealth,
+		&gSkillData.hassassinHealth,
+		&gSkillData.headcrabHealth,
+		&gSkillData.hgruntHealth,
+		&gSkillData.houndeyeHealth,
+		&gSkillData.slaveHealth,
+		&gSkillData.ichthyosaurHealth,
+		&gSkillData.leechHealth,
+		&gSkillData.controllerHealth,
+		&gSkillData.nihilanthHealth,
+		&gSkillData.snarkHealth,
+		&gSkillData.zombieHealth,
+		&gSkillData.turretHealth,
+		&gSkillData.miniturretHealth,
+		&gSkillData.sentryHealth,
+	};
+	float *const pickups[] =
+	{
+		&gSkillData.suitchargerCapacity,
+		&gSkillData.batteryCapacity,
+		&gSkillData.healthchargerCapacity,
+		&gSkillData.healthkitCapacity,
+		&gSkillData.scientistHeal,
+	};
+	unsigned int i;
+
+	for( i = 0; i < ARRAYSIZE( monsterHealth ); i++ )
+	{
+		// Whole hit points, at least 1.
+		float health = (float)(int)( *monsterHealth[i] * STORY_MONSTER_HEALTH_SCALE + 0.5f );
+		*monsterHealth[i] = health > 1.0f ? health : 1.0f;
+	}
+
+	// The Big Momma value scales each of her path nodes' health, not hit points.
+	gSkillData.bigmommaHealthFactor *= STORY_MONSTER_HEALTH_SCALE;
+
+	for( i = 0; i < ARRAYSIZE( pickups ); i++ )
+		*pickups[i] = (float)(int)( *pickups[i] * STORY_PICKUP_SCALE + 0.5f );
+
+	gSkillData.plrDmgTakenScale = STORY_PLAYER_DAMAGE_SCALE;
+
+	ALERT( at_console, "GAME SKILL LEVEL 0: story mode (Easy values, monster health x%.1f, player damage x%.1f, pickups x%.1f)\n",
+		STORY_MONSTER_HEALTH_SCALE, STORY_PLAYER_DAMAGE_SCALE, STORY_PICKUP_SCALE );
+}
+
+//=========================================================
 // load the SkillData struct with the proper values based on the skill level.
 //=========================================================
 void CGameRules::RefreshSkillData ( void )
@@ -124,20 +186,26 @@ void CGameRules::RefreshSkillData ( void )
 	int iSkill;
 
 	iSkill = (int)CVAR_GET_FLOAT( "skill" );
+
+	if( iSkill < SKILL_STORY )
+	{
+		iSkill = SKILL_STORY;
+	}
+	else if( iSkill > SKILL_HARD )
+	{
+		iSkill = SKILL_HARD;
+	}
+
 	g_iSkillLevel = iSkill;
 
-	if( iSkill < 1 )
-	{
-		iSkill = 1;
-	}
-	else if( iSkill > 3 )
-	{
-		iSkill = 3; 
-	}
+	ALERT( at_console, "\nGAME SKILL LEVEL:%d\n",iSkill );
+
+	// Story mode has no sk_*0 cvars of its own: it reads the skill 1 (Easy)
+	// values from skill.cfg and softens them at the end of this function.
+	if( iSkill == SKILL_STORY )
+		iSkill = SKILL_EASY;
 
 	gSkillData.iSkillLevel = iSkill;
-
-	ALERT( at_console, "\nGAME SKILL LEVEL:%d\n",iSkill );
 
 	//Agrunt		
 	gSkillData.agruntHealth = GetSkillCvar( "sk_agrunt_health" );
@@ -319,6 +387,11 @@ void CGameRules::RefreshSkillData ( void )
 	gSkillData.plrStomach = GetSkillCvar( "sk_player_stomach" );
 	gSkillData.plrLeg = GetSkillCvar( "sk_player_leg" );
 	gSkillData.plrArm = GetSkillCvar( "sk_player_arm" );
+
+	gSkillData.plrDmgTakenScale = 1.0f;
+
+	if( g_iSkillLevel == SKILL_STORY && !IsMultiplayer() )
+		StorySkillData();
 }
 
 void CGameRules::ClientUserInfoChanged( CBasePlayer *pPlayer, char *infobuffer )

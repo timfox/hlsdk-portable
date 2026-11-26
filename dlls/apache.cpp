@@ -530,7 +530,7 @@ void CApache::HuntThink( void )
 		}
 
 		// don't fire rockets and gun on easy mode
-		if( g_iSkillLevel == SKILL_EASY )
+		if( g_iSkillLevel <= SKILL_EASY )
 			m_flNextRocket = gpGlobals->time + 10.0f;
 	}
 

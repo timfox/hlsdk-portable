@@ -458,6 +458,11 @@ int CBasePlayer::TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker, fl
 		return 0;
 	}
 
+	// Story mode (skill 0) softens what the player takes. Drowning is left
+	// alone because the air the player gets back restores exactly what it took.
+	if( !( bitsDamageType & DMG_DROWN ))
+		flDamage *= gSkillData.plrDmgTakenScale;
+
 	// keep track of amount of damage last sustained
 	m_lastDamageAmount = (int)flDamage;
 
@@ -4521,7 +4526,7 @@ Vector CBasePlayer::GetAutoaimVector( float flDelta )
 
 	// always use non-sticky autoaim
 	// UNDONE: use sever variable to chose!
-	if( 0 || g_iSkillLevel == SKILL_EASY )
+	if( 0 || g_iSkillLevel <= SKILL_EASY )
 	{
 		m_vecAutoAim = m_vecAutoAim * 0.67f + angles * 0.33f;
 	}

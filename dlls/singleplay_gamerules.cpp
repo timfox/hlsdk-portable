@@ -229,7 +229,7 @@ void CHalfLifeRules::PlayerSpawn( CBasePlayer *pPlayer )
 //=========================================================
 BOOL CHalfLifeRules::AllowAutoTargetCrosshair( void )
 {
-	return ( g_iSkillLevel == SKILL_EASY );
+	return ( g_iSkillLevel <= SKILL_EASY );
 }
 
 //=========================================================
