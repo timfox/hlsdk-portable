@@ -39,14 +39,7 @@ private:
 	void DrawBoard( void );
 	void DrawVoice( void );
 	void DrawKills( void );
-	void ClearMohaaHud( void );
 	struct KillLine { char killer[32], victim[32], weapon[24]; int killer_team, victim_team; float time; };
-	struct MohaaHudSlot {
-		DodMohaaHudDraw draw;
-		HSPRITE shader;
-		unsigned char shader_tried;
-		char shader_name[DOD_MOHAA_HUD_SHADER];
-	};
 	KillLine m_kills[5];	/* newest last */
 	int m_nKills;
 	char m_szVoice[200];	/* voice menu lines from the DodVoice message */
@@ -66,14 +59,15 @@ private:
 	int m_fDrawLogged;
 	char m_szLoggedWeapon[32];
 	unsigned m_fSheetTried;	/* on-use sheets already attempted (bit per sheet) */
-	/* Retain all retail slot indices without reserving a full draw record for
-	 * every slot in the GameCube client DLL's MEM1 BSS. */
-	MohaaHudSlot *m_mohaaHud[DOD_MOHAA_HUD_DRAW_COUNT];
+	DodMohaaHudDraw m_mohaaHud[DOD_MOHAA_HUD_DRAW_COUNT];
 	HSPRITE m_hMohaaCompassBack, m_hMohaaCompassFace, m_hMohaaCompassNeedle, m_hMohaaCompassObjective;
+	HSPRITE m_hMohaaHudShader[DOD_MOHAA_HUD_DRAW_COUNT];
+	unsigned char m_mohaaHudShaderTried[DOD_MOHAA_HUD_DRAW_COUNT];
 	float m_mohaaCompassTarget[3];
 	int m_mohaaCompassHasTarget;
 	int m_mohaaCompassTried;
 	float m_flMohaaHintUntil;
+	char m_szMohaaHudShader[DOD_MOHAA_HUD_DRAW_COUNT][DOD_MOHAA_HUD_SHADER];
 	cvar_t *m_pCvar;
 };
 

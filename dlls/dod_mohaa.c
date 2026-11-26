@@ -163,6 +163,7 @@ typedef struct DodMover {
 
 #define MAX_UNKNOWN 128
 #define MAX_LOOPS 16
+#define MAX_SOUND_DONE 128
 #define MAX_SOUND_MISSES 64
 #define MAX_MOODS 8
 #define DOD_MOHAA_MAX_ROUTES 48	/* one per grunt slot */
@@ -180,6 +181,12 @@ typedef struct DodCine {
 	int done_pending;        /* "animdone" not yet sent */
 	uint32_t glue;           /* follows this entity */
 	int glue_angles;
+	int bind_relative;       /* bind preserves the child's local position and angles */
+	float bind_offset[3];
+	float bind_angle_offset[3];
+	int tag_attached;         /* attach follows an animated parent TIKI tag */
+	uint32_t attach_tag;      /* hashed tag name from maps/<map>.tags */
+	float attach_offset[3];   /* MOHAA units, transformed by the tag orientation */
 	int has_aim;
 	uint32_t aim_id;
 	float aim[3];            /* GoldSrc units, when aim_id is 0 */
@@ -191,6 +198,7 @@ typedef struct DodSound {
 	uint32_t hash;           /* of the alias, lowercase */
 	uint16_t alias, sample;  /* offsets into the text block */
 	float volume, attn;
+	float duration;          /* converted PCM WAV duration; -1 until first needed */
 	uint8_t channel;
 } DodSound;
 
@@ -207,6 +215,7 @@ static struct {
 	int nsounds;
 	const char *sound_text;
 	struct { uint32_t id; const char *sample; } loops[MAX_LOOPS];
+	struct { uint32_t id; float due; } sound_done[MAX_SOUND_DONE];
 	uint32_t sound_misses[MAX_SOUND_MISSES];
 	int nmisses;
 	uint32_t rng;
@@ -220,9 +229,7 @@ static struct {
 	size_t budget;
 	struct { char text[96]; int status, has_pos; float pos[3]; } objectives[8];
 	int current_objective;
-	/* Most missions use only a few HUD slots. Keep the retail 0..254 index
-	 * range while allocating only the slots a script actually touches. */
-	DodMohaaHudDraw *hud_draw[DOD_MOHAA_HUD_DRAW_COUNT];
+	DodMohaaHudDraw hud_draw[DOD_MOHAA_HUD_DRAW_COUNT];
 	/* path nodes, and the soldiers walking them: a route is the goal plus the node it heads for now */
 	MohaaPaths paths;
 	int path_links;
@@ -238,28 +245,6 @@ static struct {
 	int drawhud_off;          /* "drawhud 0" */
 	int hud_sent;             /* DOD_MOHAA_HUD_* bits last given to the backend, -1 none yet */
 } S;
-
-static DodMohaaHudDraw *hud_draw_slot(int index, int create)
-{
-	DodMohaaHudDraw *draw;
-	if (index < 0 || index >= DOD_MOHAA_HUD_DRAW_COUNT)
-		return NULL;
-	draw = S.hud_draw[index];
-	if (!draw && create) {
-		draw = (DodMohaaHudDraw *)calloc(1, sizeof(*draw));
-		S.hud_draw[index] = draw;
-	}
-	return draw;
-}
-
-static void hud_draw_reset(void)
-{
-	int i;
-	for (i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++) {
-		free(S.hud_draw[i]);
-		S.hud_draw[i] = NULL;
-	}
-}
 
 static DodCine *cine(uint32_t id, int create);
 static int is_player(uint32_t id);
@@ -472,6 +457,62 @@ static int h_valid(void *user, uint32_t id)
 	return valid(id);
 }
 
+/* GoldSrc pitch/yaw/roll basis, in the same axes as AngleVectors. */
+static void angle_axes(const float angles[3], float forward[3], float left[3], float up[3])
+{
+	const float d = 3.14159265f / 180.0f;
+	const float sp = sinf(angles[0] * d), cp = cosf(angles[0] * d);
+	const float sy = sinf(angles[1] * d), cy = cosf(angles[1] * d);
+	const float sr = sinf(angles[2] * d), cr = cosf(angles[2] * d);
+	forward[0] = cp * cy; forward[1] = cp * sy; forward[2] = -sp;
+	left[0] = sr * sp * cy - cr * sy; left[1] = sr * sp * sy + cr * cy; left[2] = sr * cp;
+	up[0] = cr * sp * cy + sr * sy; up[1] = cr * sp * sy - sr * cy; up[2] = cr * cp;
+}
+
+static float dot3(const float a[3], const float b[3])
+{
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static void axes_angles(const float forward[3], const float left[3], const float up[3], float angles[3])
+{
+	const float to_degrees = 180.0f / 3.14159265f;
+	float pitch_sine = -forward[2];
+	if (pitch_sine < -1.0f) pitch_sine = -1.0f;
+	if (pitch_sine > 1.0f) pitch_sine = 1.0f;
+	angles[0] = asinf(pitch_sine) * to_degrees;
+	angles[1] = atan2f(forward[1], forward[0]) * to_degrees;
+	angles[2] = atan2f(left[2], up[2]) * to_degrees;
+}
+
+/* Express child world angles in the parent's local basis, matching BindEvent. */
+static void relative_angles(const float parent_angles[3], const float child_angles[3], float local[3])
+{
+	float pf[3], pl[3], pu[3], cf[3], cl[3], cu[3];
+	float lf[3], ll[3], lu[3];
+	angle_axes(parent_angles, pf, pl, pu);
+	angle_axes(child_angles, cf, cl, cu);
+	lf[0] = dot3(pf, cf); lf[1] = dot3(pl, cf); lf[2] = dot3(pu, cf);
+	ll[0] = dot3(pf, cl); ll[1] = dot3(pl, cl); ll[2] = dot3(pu, cl);
+	lu[0] = dot3(pf, cu); lu[1] = dot3(pl, cu); lu[2] = dot3(pu, cu);
+	axes_angles(lf, ll, lu, local);
+}
+
+static void compose_angles(const float parent_angles[3], const float local_angles[3], float world[3])
+{
+	float pf[3], pl[3], pu[3], lf[3], ll[3], lu[3];
+	float wf[3], wl[3], wu[3];
+	int i;
+	angle_axes(parent_angles, pf, pl, pu);
+	angle_axes(local_angles, lf, ll, lu);
+	for (i = 0; i < 3; i++) {
+		wf[i] = lf[0] * pf[i] + lf[1] * pl[i] + lf[2] * pu[i];
+		wl[i] = ll[0] * pf[i] + ll[1] * pl[i] + ll[2] * pu[i];
+		wu[i] = lu[0] * pf[i] + lu[1] * pl[i] + lu[2] * pu[i];
+	}
+	axes_angles(wf, wl, wu, world);
+}
+
 static int h_get_field(void *user, const ms_value *l, const char *name, ms_value *out)
 {
 	float v[3];
@@ -491,26 +532,23 @@ static int h_get_field(void *user, const ms_value *l, const char *name, ms_value
 	}
 	if (!strcmp(name, "forwardvector") || !strcmp(name, "leftvector") || !strcmp(name, "rightvector") ||
 	    !strcmp(name, "upvector")) {
-		/* unit axes from angles (pitch yaw roll, degrees; positive pitch looks down), as AngleVectors */
-		const float d = 3.14159265f / 180.0f;
-		float sp, cp, sy, cy, sr, cr, f[3];
+		float f[3], left[3], up[3];
 		get_vec(l->u.id, DOD_MOHAA_ANGLES, v);
-		sp = sinf(v[0] * d); cp = cosf(v[0] * d);
-		sy = sinf(v[1] * d); cy = cosf(v[1] * d);
-		sr = sinf(v[2] * d); cr = cosf(v[2] * d);
-		if (name[0] == 'f') {
-			f[0] = cp * cy; f[1] = cp * sy; f[2] = -sp;
-		} else if (name[0] == 'u') {
-			f[0] = cr * sp * cy + sr * sy; f[1] = cr * sp * sy - sr * cy; f[2] = cr * cp;
-		} else {   /* right; left is its negation */
-			const float k = name[0] == 'l' ? -1.0f : 1.0f;
-			f[0] = k * (-sr * sp * cy + cr * sy); f[1] = k * (-sr * sp * sy - cr * cy); f[2] = k * (-sr * cp);
-		}
+		angle_axes(v, f, left, up);
+		if (name[0] == 'l') memcpy(f, left, sizeof(f));
+		else if (name[0] == 'r') { f[0] = -left[0]; f[1] = -left[1]; f[2] = -left[2]; }
+		else if (name[0] == 'u') memcpy(f, up, sizeof(f));
 		*out = ms_vec(f[0], f[1], f[2]);
 		return 1;
 	}
 	if (!strcmp(name, "health")) {
 		*out = ms_float(S.be.get_health(l->u.id));
+		return 1;
+	}
+	/* The retail player starts with 100 max health. Campaign scripts use this
+	 * for fractional healing and medic thresholds; no map changes player max. */
+	if (!strcmp(name, "max_health") && is_player(l->u.id)) {
+		*out = ms_float(100.0f);
 		return 1;
 	}
 	if (!strcmp(name, "viewangles")) {
@@ -636,6 +674,64 @@ static int c_angles(ms_call *c)
 static int c_health(ms_call *c)
 {
 	S.be.set_health(target_id(c), ms_arg_float(c, 0));
+	return 0;
+}
+
+/* Retail heal adds a fraction of max_health. Players use the retail default
+ * of 100; friendly AI scripts set their own entity field `maxhealth`. */
+static int c_heal(ms_call *c)
+{
+	const uint32_t id = target_id(c);
+	float health, max_health;
+	float healed;
+	ms_value max_value;
+	if (!valid(id) || is_node(id))
+		return 0;
+	if (ms_get_entity_var(S.vm, id, "maxhealth", &max_value)) {
+		max_health = ms_to_float(&max_value);
+		ms_release(S.vm, max_value);
+	} else if (is_player(id)) {
+		max_health = 100.0f;
+	} else {
+		return ms_call_error(c, "heal target has no maxhealth value");
+	}
+	if (max_health <= 0.0f)
+		return ms_call_error(c, "heal target has invalid maxhealth");
+	health = S.be.get_health(id);
+	if (health <= 0.0f)
+		return ms_call_error(c, "cannot heal dead entities");
+	healed = health + ms_arg_float(c, 0) * max_health;
+	if (healed > max_health)
+		healed = max_health;
+	S.be.set_health(id, healed);
+	return 0;
+}
+
+static int c_ammo(ms_call *c)
+{
+	if (S.be.set_ammo && ms_argc(c) >= 2)
+		S.be.set_ammo(target_id(c), ms_arg_string(c, 0), ms_arg_int(c, 1));
+	return 0;
+}
+
+static int c_item(ms_call *c)
+{
+	if (S.be.give_item && ms_argc(c) >= 1)
+		S.be.give_item(target_id(c), ms_arg_string(c, 0));
+	return 0;
+}
+
+static int c_takeall(ms_call *c)
+{
+	if (S.be.take_all)
+		S.be.take_all(target_id(c));
+	return 0;
+}
+
+static int c_useweaponclass(ms_call *c)
+{
+	if (S.be.use_weapon_class && ms_argc(c) >= 1)
+		S.be.use_weapon_class(target_id(c), ms_arg_string(c, 0));
 	return 0;
 }
 
@@ -898,6 +994,16 @@ static int c_ai_on(ms_call *c) { return actor_order(c, DOD_MOHAA_AI_ON, NULL); }
 static int c_ai_off(ms_call *c) { return actor_order(c, DOD_MOHAA_AI_OFF, NULL); }
 static int c_attackplayer(ms_call *c) { return actor_order(c, DOD_MOHAA_ATTACK, NULL); }
 
+/* Retail forceactivate is used after a mission actor is spawned to wake its AI. */
+static int c_forceactivate(ms_call *c)
+{
+	static const float zero[3] = {0, 0, 0};
+	const uint32_t id = target_id(c);
+	if (S.be.actor && id && valid(id) && !is_node(id))
+		S.be.actor(id, DOD_MOHAA_AI_ON, zero);
+	return 0;
+}
+
 /* ---- routes: a walk/run order over path nodes, one leg at a time; the grunt only ever walks straight ---- */
 
 static int route_slot(uint32_t id, int make)
@@ -1098,6 +1204,7 @@ static void sounds_load(const char *mapname)
 				r->hash = alias_hash(alias);
 				r->volume = vol < 0.0f ? 0.0f : (vol > 1.0f ? 1.0f : vol);
 				r->attn = attn_for(mindist);
+				r->duration = -1.0f;
 				r->channel = (uint8_t)channel_for(chan);
 				r->alias = (uint16_t)o;
 				memcpy(strs + o, alias, strlen(alias) + 1);
@@ -1123,7 +1230,7 @@ static void sounds_load(const char *mapname)
 }
 
 /* A random variant of the alias, or NULL. */
-static const DodSound *sound_pick(const char *alias)
+static DodSound *sound_pick(const char *alias)
 {
 	uint32_t h = alias_hash(alias);
 	int i, n = 0, k;
@@ -1149,14 +1256,103 @@ static const DodSound *sound_pick(const char *alias)
 	return NULL;
 }
 
-static void play(ms_call *c, int loop)
+static uint32_t wav_u32(const unsigned char *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Load a sample only when a script actually needs sounddone. Converted MOHAA
+ * audio is PCM WAV, so its data byte count and byte rate give exact duration. */
+static float sound_duration(DodSound *r)
+{
+	const char *sample;
+	int i;
+	char path[160];
+	char *file;
+	unsigned char *data;
+	size_t len = 0, pos, pcm_bytes = 0;
+	uint32_t byte_rate = 0;
+	if (!r)
+		return 0.0f;
+	if (r->duration >= 0.0f)
+		return r->duration;
+	for (i = 0; i < S.nsounds; i++)
+		if (&S.sounds[i] != r && S.sounds[i].sample == r->sample && S.sounds[i].duration >= 0.0f) {
+			r->duration = S.sounds[i].duration;
+			return r->duration;
+		}
+	sample = S.sound_text + r->sample;
+	snprintf(path, sizeof(path), "sound/%s", sample);
+	file = S.be.load_file ? S.be.load_file(path, &len) : NULL;
+	if (!file)
+		return r->duration = 0.0f;
+	data = (unsigned char *)file;
+	if (len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WAVE", 4)) {
+		pos = 12;
+		while (pos <= len && len - pos >= 8) {
+			const uint32_t chunk_len = wav_u32(data + pos + 4);
+			const size_t chunk = pos + 8;
+			if ((size_t)chunk_len > len - chunk)
+				break;
+			if (!memcmp(data + pos, "fmt ", 4) && chunk_len >= 12)
+				byte_rate = wav_u32(data + chunk + 8);
+			else if (!memcmp(data + pos, "data", 4))
+				pcm_bytes += chunk_len;
+			pos = chunk + chunk_len + (chunk_len & 1u);
+		}
+	}
+	if (S.be.free_file)
+		S.be.free_file(file);
+	r->duration = byte_rate && pcm_bytes ? (float)((double)pcm_bytes / byte_rate) : 0.0f;
+	return r->duration;
+}
+
+static void sound_done_schedule(uint32_t id, float duration)
+{
+	int i, free_slot = -1;
+	const float due = S.now + (duration > 0.0f ? duration : 0.0f);
+	if (!id)
+		return;
+	for (i = 0; i < MAX_SOUND_DONE; i++) {
+		if (S.sound_done[i].id == id) {
+			/* Retail posts one pending sounddone callback per entity; a new
+			 * playsound ... wait replaces that entity's earlier callback. */
+			S.sound_done[i].due = due;
+			return;
+		}
+		if (!S.sound_done[i].id && free_slot < 0)
+			free_slot = i;
+	}
+	if (free_slot < 0)
+		return;
+	S.sound_done[free_slot].id = id;
+	S.sound_done[free_slot].due = due;
+}
+
+static void sound_done_think(float now)
+{
+	int i;
+	for (i = 0; i < MAX_SOUND_DONE; i++) {
+		const uint32_t id = S.sound_done[i].id;
+		ms_value ent;
+		if (!id || now < S.sound_done[i].due)
+			continue;
+		S.sound_done[i].id = 0;
+		if (!valid(id))
+			continue;
+		ent = ms_entity(id);
+		ms_notify(S.vm, &ent, "sounddone");
+	}
+}
+
+static DodSound *play(ms_call *c, int loop)
 {
 	uint32_t id = target_id(c);
-	const DodSound *r = sound_pick(ms_arg_string(c, 0));
+	DodSound *r = sound_pick(ms_arg_string(c, 0));
 	const char *sample;
 	int i, free_slot = -1;
 	if (!r || !S.be.sound)
-		return;
+		return r;
 	sample = S.sound_text + r->sample;
 	if (loop) {
 		/* one loop per entity: a new loop replaces the old one */
@@ -1170,14 +1366,23 @@ static void play(ms_call *c, int loop)
 				free_slot = i;
 		}
 		if (free_slot < 0)
-			return;
+			return NULL;
 		S.loops[free_slot].id = id;
 		S.loops[free_slot].sample = sample;
 	}
 	S.be.sound(id, sample, loop, r->volume, r->attn, r->channel);
+	return r;
 }
 
-static int c_playsound(ms_call *c) { play(c, 0); return 0; }
+static int c_playsound(ms_call *c)
+{
+	const uint32_t id = target_id(c);
+	DodSound *r = play(c, 0);
+	if (ms_argc(c) > 1 && !strcmp(ms_arg_string(c, 1), "wait"))
+		sound_done_schedule(id, sound_duration(r));
+	return 0;
+}
+
 static int c_loopsound(ms_call *c) { play(c, 1); return 0; }
 static int c_stoploopsound(ms_call *c)
 {
@@ -1503,6 +1708,34 @@ static int c_freezeplayer(ms_call *c)
 	return 0;
 }
 
+static int ascii_equal(const char *a, const char *b)
+{
+	for (; *a && *b; a++, b++) {
+		char ca = *a, cb = *b;
+		if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + ('a' - 'A'));
+		if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + ('a' - 'A'));
+		if (ca != cb)
+			return 0;
+	}
+	return *a == *b;
+}
+
+/* Retail cutscenes force the player's legs into a crouched or standing loop. */
+static int c_forcelegsstate(ms_call *c)
+{
+	const uint32_t id = target_id(c);
+	const char *state = ms_arg_string(c, 0);
+	if (!is_player(id) || !S.be.player_stance)
+		return 0;
+	if (ascii_equal(state, "CROUCH_IDLE"))
+		S.be.player_stance(id, DOD_MOHAA_STANCE_CROUCH);
+	else if (ascii_equal(state, "STAND"))
+		S.be.player_stance(id, DOD_MOHAA_STANCE_STAND);
+	else
+		return ms_call_error(c, "unsupported forcelegsstate '%s'", state);
+	return 0;
+}
+
 /* "$e glue $parent [angles]": follow parent's origin (and angles unless 0) until unglued */
 static int c_glue(ms_call *c)
 {
@@ -1512,7 +1745,74 @@ static int c_glue(ms_call *c)
 	if (p->type != MS_ENTITY || !valid(p->u.id) || p->u.id == id || !(k = cine(id, 1)))
 		return 0;
 	k->glue = p->u.id;
+	k->bind_relative = 0;
+	k->tag_attached = 0;
+	k->attach_tag = 0;
 	k->glue_angles = ms_argc(c) > 1 ? ms_arg_int(c, 1) != 0 : 1;
+	if (is_player(id))
+		S.player = id;
+	return 0;
+}
+
+/* "$child attach $parent <tag> [use_angles] [offset]": follow an animated TIKI tag.
+ * MOHAA's shared spotlight scripts use this for the searchlight flare. */
+static int c_attach(ms_call *c)
+{
+	const uint32_t id = target_id(c);
+	const ms_value *parent = ms_arg(c, 0);
+	const ms_value *tag = ms_arg(c, 1);
+	char tag_name[96];
+	DodCine *k;
+	float offset[3] = {0.0f, 0.0f, 0.0f};
+	if (parent->type != MS_ENTITY || !valid(id) || !valid(parent->u.id) || parent->u.id == id)
+		return ms_call_error(c, "attach needs a different parent entity");
+	if (tag->type != MS_STRING)
+		return ms_call_error(c, "attach needs a tag name");
+	ms_tostring(tag, tag_name, sizeof(tag_name));
+	if (!tag_name[0])
+		return ms_call_error(c, "attach needs a tag name");
+	if (ms_argc(c) > 3 && ms_arg(c, 3)->type == MS_VECTOR)
+		memcpy(offset, ms_arg(c, 3)->u.v, sizeof(offset));
+	if (!(k = cine(id, 1)))
+		return ms_call_error(c, "too many attached entities");
+	k->glue = parent->u.id;
+	k->bind_relative = 0;
+	k->tag_attached = 1;
+	k->attach_tag = MohaaTags_Hash(tag_name);
+	memcpy(k->attach_offset, offset, sizeof(k->attach_offset));
+	k->glue_angles = ms_argc(c) > 2 ? ms_arg_int(c, 2) != 0 : 1;
+	return 0;
+}
+
+/* Retail bind stores this entity's transform relative to its parent. Unlike
+ * glue, it follows parent rotation without snapping the child to its origin. */
+static int c_bind(ms_call *c)
+{
+	const uint32_t id = target_id(c);
+	const ms_value *p = ms_arg(c, 0);
+	DodCine *k;
+	float child[3], parent[3], angles[3], forward[3], left[3], up[3], delta[3];
+	int i;
+	if (p->type != MS_ENTITY || !valid(id) || !valid(p->u.id) || p->u.id == id)
+		return ms_call_error(c, "bind needs a different parent entity");
+	if (!(k = cine(id, 1)))
+		return ms_call_error(c, "too many bound entities");
+	get_vec(id, DOD_MOHAA_ORIGIN, child);
+	get_vec(p->u.id, DOD_MOHAA_ORIGIN, parent);
+	get_vec(p->u.id, DOD_MOHAA_ANGLES, angles);
+	angle_axes(angles, forward, left, up);
+	for (i = 0; i < 3; i++)
+		delta[i] = child[i] - parent[i];
+	k->bind_offset[0] = dot3(delta, forward);
+	k->bind_offset[1] = dot3(delta, left);
+	k->bind_offset[2] = dot3(delta, up);
+	get_vec(id, DOD_MOHAA_ANGLES, child);
+	relative_angles(angles, child, k->bind_angle_offset);
+	k->glue = p->u.id;
+	k->glue_angles = 1;
+	k->bind_relative = 1;
+	k->tag_attached = 0;
+	k->attach_tag = 0;
 	if (is_player(id))
 		S.player = id;
 	return 0;
@@ -1521,8 +1821,12 @@ static int c_glue(ms_call *c)
 static int c_unglue(ms_call *c)
 {
 	DodCine *k = cine(target_id(c), 0);
-	if (k)
+	if (k) {
 		k->glue = 0;
+		k->bind_relative = 0;
+		k->tag_attached = 0;
+		k->attach_tag = 0;
+	}
 	return 0;
 }
 
@@ -1608,7 +1912,7 @@ static int c_radiusdamage(ms_call *c)
 }
 
 /* A tag of the entity's model now, in MOHAA world units and angles. 0 when it has no such baked tag. */
-static int tag_now(uint32_t id, const char *tag, float pos[3], float ang[3])
+static int tag_now_hash(uint32_t id, uint32_t tag_hash, float pos[3], float ang[3])
 {
 	const DodCine *k = cine(id, 0);
 	const MohaaTagModel *m;
@@ -1617,7 +1921,7 @@ static int tag_now(uint32_t id, const char *tag, float pos[3], float ang[3])
 	if (!k || k->model < 0 || k->model >= S.tags.nmodels)
 		return 0;
 	m = &S.tags.models[k->model];
-	t = MohaaTags_Tag(m, MohaaTags_Hash(tag));
+	t = MohaaTags_Tag(m, tag_hash);
 	if (t < 0 || !m->nanims)
 		return 0;
 	an = k->anim ? MohaaTags_Anim(m, k->anim) : -1;
@@ -1638,6 +1942,11 @@ static int tag_now(uint32_t id, const char *tag, float pos[3], float ang[3])
 	}
 	MohaaTags_MatrixAngles(wm, ang);
 	return 1;
+}
+
+static int tag_now(uint32_t id, const char *tag, float pos[3], float ang[3])
+{
+	return tag_now_hash(id, MohaaTags_Hash(tag), pos, ang);
 }
 
 /* "$e gettagposition <tag>" / "gettagangles": the baked tag when there is one; otherwise the tag sits at the
@@ -1665,7 +1974,29 @@ static int c_gettag(ms_call *c)
 	return 0;
 }
 
-/* Once a frame, after the scripts ran: animations that ended, glued entities, the held player and their view. */
+/* Compute the child pose for either a snap-glued or locally bound entity. */
+static void cine_parent_pose(const DodCine *k, float origin[3], float angles[3])
+{
+	float parent_angles[3];
+	int i;
+	get_vec(k->glue, DOD_MOHAA_ORIGIN, origin);
+	if (!k->bind_relative && !k->glue_angles)
+		return;
+	get_vec(k->glue, DOD_MOHAA_ANGLES, parent_angles);
+	if (k->bind_relative) {
+		float forward[3], left[3], up[3];
+		angle_axes(parent_angles, forward, left, up);
+		for (i = 0; i < 3; i++) {
+			origin[i] += k->bind_offset[0] * forward[i] + k->bind_offset[1] * left[i] +
+			             k->bind_offset[2] * up[i];
+		}
+		compose_angles(parent_angles, k->bind_angle_offset, angles);
+	} else {
+		memcpy(angles, parent_angles, sizeof(parent_angles));
+	}
+}
+
+/* Once a frame, after the scripts ran: animations that ended, glued/bound entities, the held player and their view. */
 static void cine_think(void)
 {
 	int i;
@@ -1691,13 +2022,33 @@ static void cine_think(void)
 			continue;
 		if (!valid(k->glue)) {
 			k->glue = 0;
+			k->bind_relative = 0;
+			k->tag_attached = 0;
+			k->attach_tag = 0;
 			continue;
 		}
-		get_vec(k->glue, DOD_MOHAA_ORIGIN, v);
-		S.be.set_vec(k->id, DOD_MOHAA_ORIGIN, v);
-		if (k->glue_angles) {
-			get_vec(k->glue, DOD_MOHAA_ANGLES, v);
-			S.be.set_vec(k->id, DOD_MOHAA_ANGLES, v);
+		{
+			float angles[3];
+			if (k->tag_attached) {
+				float pos[3], forward[3], left[3], up[3];
+				int axis;
+				if (!tag_now_hash(k->glue, k->attach_tag, pos, angles)) {
+					get_vec(k->glue, DOD_MOHAA_ORIGIN, v);
+					scale_out(v, pos);
+					get_vec(k->glue, DOD_MOHAA_ANGLES, angles);
+				}
+				angle_axes(angles, forward, left, up);
+				for (axis = 0; axis < 3; axis++)
+					pos[axis] += k->attach_offset[0] * forward[axis] +
+					             k->attach_offset[1] * left[axis] +
+					             k->attach_offset[2] * up[axis];
+				scale_in(pos, v);
+			} else {
+				cine_parent_pose(k, v, angles);
+			}
+			S.be.set_vec(k->id, DOD_MOHAA_ORIGIN, v);
+			if (k->glue_angles)
+				S.be.set_vec(k->id, DOD_MOHAA_ANGLES, angles);
 		}
 	}
 	if (!player || !valid(player)) {
@@ -1715,7 +2066,8 @@ static void cine_think(void)
 			if (S.be.place_player)
 				S.be.place_player(player, v, 1);
 		} else if (pk && pk->glue && valid(pk->glue)) {
-			get_vec(pk->glue, DOD_MOHAA_ORIGIN, v);
+			float a[3];
+			cine_parent_pose(pk, v, a);
 			if (S.be.place_player)
 				S.be.place_player(player, v, 0);
 		}
@@ -1834,6 +2186,17 @@ static int c_set_objective_pos(ms_call *c)
 	return 0;
 }
 
+/* Retail scripts clear the compass marker when the current objective has no
+ * world location (m5l1a.scr uses this after setting its objective list). */
+static int c_clear_objective_pos(ms_call *c)
+{
+	const float no_target[3] = {0, 0, 0};
+	(void)c;
+	if (S.be.compass_target)
+		S.be.compass_target(no_target, 0);
+	return 0;
+}
+
 static int hud_align_x(const char *name)
 {
 	if (name && (!strcmp(name, "center") || !strcmp(name, "middle")))
@@ -1860,9 +2223,7 @@ static int c_huddraw(ms_call *c)
 	const char *op = ms_call_name(c);
 	if (index < 0 || index >= DOD_MOHAA_HUD_DRAW_COUNT)
 		return 0;
-	d = hud_draw_slot(index, 1);
-	if (!d)
-		return 0;
+	d = &S.hud_draw[index];
 	if (!d->initialized) {
 		d->r = d->g = d->b = d->a = 1.0f;
 		d->align_x = DOD_MOHAA_HUD_ALIGN_LEFT;
@@ -1888,9 +2249,12 @@ static int c_huddraw(ms_call *c)
 			if (d->r > 1.0f || d->g > 1.0f || d->b > 1.0f) {
 				d->r /= 255.0f; d->g /= 255.0f; d->b /= 255.0f;
 			}
-			if (d->r < 0.0f) d->r = 0.0f; if (d->r > 1.0f) d->r = 1.0f;
-			if (d->g < 0.0f) d->g = 0.0f; if (d->g > 1.0f) d->g = 1.0f;
-			if (d->b < 0.0f) d->b = 0.0f; if (d->b > 1.0f) d->b = 1.0f;
+			if (d->r < 0.0f) d->r = 0.0f;
+			if (d->r > 1.0f) d->r = 1.0f;
+			if (d->g < 0.0f) d->g = 0.0f;
+			if (d->g > 1.0f) d->g = 1.0f;
+			if (d->b < 0.0f) d->b = 0.0f;
+			if (d->b > 1.0f) d->b = 1.0f;
 		}
 	} else if (!strcmp(op, "huddraw_alpha")) {
 		d->a = ms_arg_float(c, 1);
@@ -2046,11 +2410,9 @@ static int c_centerprint(ms_call *c)
  * of the GameCube client DLL, so route the hint through its script HUD slot. */
 static int c_iprintlnbold(ms_call *c)
 {
-	DodMohaaHudDraw *d = hud_draw_slot(DOD_MOHAA_HUD_HINT_INDEX, 1);
+	DodMohaaHudDraw *d = &S.hud_draw[DOD_MOHAA_HUD_HINT_INDEX];
 	size_t out = 0;
 	int arg;
-	if (!d)
-		return 0;
 	/* Retail MOHAA presents gameplay tips as a left-aligned line beneath the
 	 * compass, rather than a center-screen notification. */
 	/* Retail places this instruction beneath the compass. Coordinates are in
@@ -2146,19 +2508,19 @@ static void register_commands(ms_vm *vm)
 		{"drawhud", MS_ON_THREAD, c_drawhud},
 		{"radiusdamage", MS_ON_THREAD, c_radiusdamage},
 		{"endpath", MS_ON_ENTITY, c_stopdrive},
-		{"forceactivate", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"forceactivate", MS_ON_ENTITY | MS_ON_THREAD, c_forceactivate},
 		{"setcvar", MS_ON_THREAD, c_setcvar},
 		{"addobjective", MS_ON_THREAD, c_addobjective},
 		{"setcurrentobjective", MS_ON_THREAD, c_setcurrentobjective},
 		{"set_objective_pos", MS_ON_THREAD | MS_ON_ENTITY, c_set_objective_pos},
+		{"clear_objective_pos", MS_ON_THREAD, c_clear_objective_pos},
 		{"lighton", MS_ON_ENTITY, c_ignored},
 		{"light", MS_ON_ENTITY, c_ignored},
-		/* animation, TIKI models, attachment, vehicles and turrets, weapons and inventory: none of it exists on the
-		   GameCube side yet. Accepted so a mission keeps going; README "Not yet" lists what they would need. */
+		/* Remaining behavior intentionally accepted without rendering/AI effects. */
 		{"american", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"attach", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"bind", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"forcelegsstate", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"attach", MS_ON_ENTITY | MS_ON_THREAD, c_attach},
+		{"bind", MS_ON_ENTITY | MS_ON_THREAD, c_bind},
+		{"forcelegsstate", MS_ON_ENTITY | MS_ON_THREAD, c_forcelegsstate},
 		{"gren_awareness", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"holster", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"nodamage", MS_ON_ENTITY | MS_ON_THREAD, c_nodamage},
@@ -2166,7 +2528,7 @@ static void register_commands(ms_vm *vm)
 		{"scale", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"setplayerusable", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"threatbias", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"unbind", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"unbind", MS_ON_ENTITY | MS_ON_THREAD, c_unglue},
 		{"turnspeed", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"vehiclespeed", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"burstfiresettings", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
@@ -2180,14 +2542,14 @@ static void register_commands(ms_vm *vm)
 		{"firedelay", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"maxyawoffset", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"pitchcaps", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"ammo", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"heal", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"item", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"takeall", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"useweaponclass", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"ammo", MS_ON_ENTITY | MS_ON_THREAD, c_ammo},
+		{"heal", MS_ON_ENTITY | MS_ON_THREAD, c_heal},
+		{"item", MS_ON_ENTITY | MS_ON_THREAD, c_item},
+		{"takeall", MS_ON_ENTITY | MS_ON_THREAD, c_takeall},
+		{"useweaponclass", MS_ON_ENTITY | MS_ON_THREAD, c_useweaponclass},
 		{"dontdropweapons", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
 		{"unholster", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
-		{"detach", MS_ON_ENTITY | MS_ON_THREAD, c_ignored},
+		{"detach", MS_ON_ENTITY | MS_ON_THREAD, c_unglue},
 		/* scripted HUD elements (hints, compass overlays and the m6l1a mg42 overlay) */
 		{"huddraw_shader", MS_ON_THREAD, c_huddraw},
 		{"huddraw_align", MS_ON_THREAD, c_huddraw},
@@ -2256,7 +2618,7 @@ void Dod_MohaaShutdown(void)
 	S.cue[0] = 0;
 	memset(S.objectives, 0, sizeof(S.objectives));
 	S.current_objective = -1;
-	hud_draw_reset();
+	memset(S.hud_draw, 0, sizeof(S.hud_draw));
 	MohaaPaths_Free(&S.paths);
 	S.path_links = 0;
 	memset(S.routes, 0, sizeof(S.routes));
@@ -2472,7 +2834,7 @@ void Dod_MohaaPrecacheModels(void)
 		S.be.free_file(text);
 	if (loaded) {
 		char msg[128];
-		snprintf(msg, sizeof(msg), "mohaa: pre-cached %d scripted models from %s\n", loaded, path);
+		snprintf(msg, sizeof(msg), "mohaa: pre-cached %d scripted models from %.80s\n", loaded, path);
 		S.be.print(DOD_MOHAA_PRINT_CONSOLE, msg);
 	}
 }
@@ -2614,8 +2976,10 @@ void Dod_MohaaThink(float now)
 		ent = ms_entity(m->id);
 		ms_notify(S.vm, &ent, "movedone");
 	}
-	if (S.vm)
+	if (S.vm) {
+		sound_done_think(now);
 		ms_frame(S.vm, now);
+	}
 	if (S.vm)
 		cine_think();
 }

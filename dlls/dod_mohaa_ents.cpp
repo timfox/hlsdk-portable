@@ -9,6 +9,7 @@
 #include "dod_runtime.h"
 #include "dod_mohaa.h"
 #include "dod_mohaa_ents.h"
+#include "dod_bot.h"
 #include "shake.h"
 #include "studio.h"
 
@@ -21,6 +22,7 @@
 /* Script memory cap in KiB. MEM1 is tight on GameCube (see docs/MEMORY.md); a level whose
  * scripts do not fit is refused cleanly at load instead of starving the engine. */
 static cvar_t mohaa_script_kb = { "mohaa_script_kb", "384", FCVAR_SERVER };
+static cvar_t mohaa_skill = { "skill", "1", FCVAR_SERVER };
 static int g_mohaa_cvar_registered;
 static int gmsgMohaaHudDraw;
 static int gmsgMohaaCompass;
@@ -279,6 +281,148 @@ static void M_SetHealth( uint32_t id, float health )
 	edict_t *e = EdictFor( id );
 	if( e )
 		e->v.health = health;
+}
+
+static void M_SetAmmo( uint32_t id, const char *category, int amount )
+{
+	static const struct { const char *category; const char *pool; } pools[] = {
+		{ "rifle", "mohaa_rifle" }, { "smg", "mohaa_smg" },
+		{ "pistol", "mohaa_pistol" }, { "mg", "mohaa_mg" },
+		{ "heavy", "mohaa_heavy" }, { "agrenade", "Hand Grenade" },
+		{ "grenade", "Hand Grenade" }, { "shotgun", "buckshot" }
+	};
+	edict_t *e = EdictFor( id );
+	CBasePlayer *player = e ? (CBasePlayer *)CBaseEntity::Instance( e ) : NULL;
+	const char *pool = NULL;
+	int ammo_index, max_ammo = 254;
+	size_t i;
+	if( !player || !player->IsPlayer() || !category )
+		return;
+	for( i = 0; i < sizeof( pools ) / sizeof( pools[0] ); i++ )
+		if( !strcmp( category, pools[i].category ) ) {
+			pool = pools[i].pool;
+			break;
+		}
+	if( !pool )
+		return;
+	ammo_index = player->GetAmmoIndex( pool );
+	if( ammo_index < 0 || ammo_index >= MAX_AMMO_SLOTS )
+		return;
+	/* Keep the retail category's exact pool separate from similarly-caliber DoD weapons. */
+	for( int slot = 0; slot < MAX_ITEM_TYPES; slot++ )
+		for( CBasePlayerItem *item = player->m_rgpPlayerItems[slot]; item; item = item->m_pNext )
+			if( item->pszAmmo1() && !strcmp( item->pszAmmo1(), pool ) &&
+			    item->m_iId >= 0 && item->m_iId < MAX_WEAPONS ) {
+				const int cap = CBasePlayerItem::ItemInfoArray[item->m_iId].iMaxAmmo1;
+				if( cap > 0 && cap < max_ammo )
+					max_ammo = cap;
+			}
+	if( amount < 0 ) amount = 0;
+	if( amount > max_ammo ) amount = max_ammo;
+	player->m_rgAmmo[ammo_index] = amount;
+	player->m_rgAmmoLast[ammo_index] = -1; /* force AmmoX/HUD refresh on next player update */
+}
+
+static int M_EqualNoCase( const char *a, const char *b )
+{
+	if( !a || !b ) return 0;
+	while( *a && *b ) {
+		if( tolower( (unsigned char)*a ) != tolower( (unsigned char)*b ) ) return 0;
+		a++; b++;
+	}
+	return *a == *b;
+}
+
+static int M_EqualNoCaseN( const char *a, const char *b, size_t n )
+{
+	if( !a || !b ) return 0;
+	while( n-- ) {
+		if( tolower( (unsigned char)*a ) != tolower( (unsigned char)*b ) ) return 0;
+		if( !*a || !*b ) return 0;
+		a++; b++;
+	}
+	return 1;
+}
+
+static const char *M_WeaponClassForTiki( const char *tiki )
+{
+	static const struct { const char *tiki; const char *classname; } items[] = {
+		{ "colt45", "weapon_dod_colt" }, { "silencedpistol", "weapon_dod_colt" },
+		{ "m1_garand", "weapon_dod_garand" }, { "m1garand", "weapon_dod_garand" },
+		{ "m1carbine", "weapon_dod_garand" }, { "springfield", "weapon_dod_spring" },
+		{ "thompsonsmg", "weapon_dod_thompson" }, { "thompson", "weapon_dod_thompson" },
+		{ "mp40", "weapon_dod_mp40" }, { "bar", "weapon_dod_bar" },
+		{ "browning", "weapon_dod_30cal" }, { "mg42", "weapon_dod_mg42" },
+		{ "bazooka", "weapon_dod_bazooka" }, { "panzerschreck", "weapon_dod_pschreck" },
+		{ "mp44", "weapon_dod_stg44" }, { "stg44", "weapon_dod_stg44" },
+		{ "kar98", "weapon_dod_k98" }, { "kar98k", "weapon_dod_k98" },
+		{ "kar98sniper", "weapon_dod_k98s" }, { "luger", "weapon_dod_luger" },
+		{ "shotgun", "weapon_shotgun" },
+		{ "m2frag_grenade_sp_start", "weapon_handgrenade" },
+		{ "m2frag_grenade_sp", "weapon_handgrenade" },
+		{ "steilhandgranate_start", "weapon_handgrenade" },
+		{ "steilhandgranate", "weapon_handgrenade" }
+	};
+	const char *name = tiki, *base;
+	size_t i, len;
+	if( !name || !*name ) return NULL;
+	base = strrchr( name, '/' );
+	base = base ? base + 1 : name;
+	len = strlen( base );
+	if( len > 4 && !M_EqualNoCase( base + len - 4, ".tik" ) )
+		return NULL;
+	for( i = 0; i < sizeof( items ) / sizeof( items[0] ); i++ ) {
+		const size_t item_len = strlen( items[i].tiki );
+		if( len == item_len + 4 && M_EqualNoCaseN( base, items[i].tiki, item_len ) && M_EqualNoCase( base + item_len, ".tik" ) )
+			return items[i].classname;
+	}
+	return NULL;
+}
+
+static void M_GiveItem( uint32_t id, const char *tiki )
+{
+	edict_t *e = EdictFor( id );
+	CBasePlayer *player = e ? (CBasePlayer *)CBaseEntity::Instance( e ) : NULL;
+	const char *classname = M_WeaponClassForTiki( tiki );
+	if( !player || !player->IsPlayer() ) return;
+	if( classname )
+		player->GiveNamedItem( classname );
+	else
+		ALERT( at_console, "MOHAA item: unsupported retail weapon TIKI '%s'\n", tiki ? tiki : "" );
+}
+
+static void M_TakeAll( uint32_t id )
+{
+	edict_t *e = EdictFor( id );
+	CBasePlayer *player = e ? (CBasePlayer *)CBaseEntity::Instance( e ) : NULL;
+	if( player && player->IsPlayer() )
+		player->RemoveAllItems( FALSE );
+}
+
+static const char *M_WeaponPoolForClass( const char *weapon_class )
+{
+	if( M_EqualNoCase( weapon_class, "pistol" ) ) return "mohaa_pistol";
+	if( M_EqualNoCase( weapon_class, "rifle" ) ) return "mohaa_rifle";
+	if( M_EqualNoCase( weapon_class, "smg" ) ) return "mohaa_smg";
+	if( M_EqualNoCase( weapon_class, "mg" ) ) return "mohaa_mg";
+	if( M_EqualNoCase( weapon_class, "heavy" ) ) return "mohaa_heavy";
+	if( M_EqualNoCase( weapon_class, "grenade" ) || M_EqualNoCase( weapon_class, "agrenade" ) ) return "Hand Grenade";
+	if( M_EqualNoCase( weapon_class, "shotgun" ) ) return "buckshot";
+	return NULL;
+}
+
+static void M_UseWeaponClass( uint32_t id, const char *weapon_class )
+{
+	edict_t *e = EdictFor( id );
+	CBasePlayer *player = e ? (CBasePlayer *)CBaseEntity::Instance( e ) : NULL;
+	const char *pool = M_WeaponPoolForClass( weapon_class );
+	if( !player || !player->IsPlayer() || !pool ) return;
+	for( int slot = 0; slot < MAX_ITEM_TYPES; slot++ )
+		for( CBasePlayerItem *item = player->m_rgpPlayerItems[slot]; item; item = item->m_pNext )
+			if( item->pszAmmo1() && M_EqualNoCase( item->pszAmmo1(), pool ) ) {
+				player->SelectItem( STRING( item->pev->classname ) );
+				return;
+			}
 }
 
 static const char *M_GetStr( uint32_t id, int what )
@@ -656,6 +800,27 @@ static void M_PlayerLock( uint32_t id, int locked )
 	}
 }
 
+static void M_PlayerStance( uint32_t id, int stance )
+{
+	CBasePlayer *pl = PlayerFor( id );
+	if( !pl )
+		return;
+	if( stance == DOD_MOHAA_STANCE_CROUCH )
+	{
+		pl->pev->flags |= FL_DUCKING;
+		pl->pev->view_ofs = VEC_DUCK_VIEW;
+		UTIL_SetSize( pl->pev, VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
+	}
+	else
+	{
+		pl->pev->flags &= ~FL_DUCKING;
+		pl->pev->view_ofs = VEC_VIEW;
+		UTIL_SetSize( pl->pev, VEC_HULL_MIN, VEC_HULL_MAX );
+	}
+	/* SetAnimation derives the player gait from FL_DUCKING and preserves the proper crouch-idle loop. */
+	pl->SetAnimation( PLAYER_IDLE );
+}
+
 static void M_PlacePlayer( uint32_t id, const float pos[3], int eye )
 {
 	CBasePlayer *pl = PlayerFor( id );
@@ -966,6 +1131,7 @@ void DodGC_MohaaLevelInit( void )
 	if( !g_mohaa_cvar_registered )
 	{
 		CVAR_REGISTER( &mohaa_script_kb );
+		Dod_CvarRegisterKeep( &mohaa_skill );
 		g_mohaa_cvar_registered = 1;
 	}
 	DodMohaaBackend b;
@@ -979,6 +1145,10 @@ void DodGC_MohaaLevelInit( void )
 	b.set_vec = M_SetVec;
 	b.get_health = M_GetHealth;
 	b.set_health = M_SetHealth;
+	b.set_ammo = M_SetAmmo;
+	b.give_item = M_GiveItem;
+	b.take_all = M_TakeAll;
+	b.use_weapon_class = M_UseWeaponClass;
 	b.get_str = M_GetStr;
 	b.set_targetname = M_SetTargetname;
 	b.set_flag = M_SetFlag;
@@ -1000,6 +1170,7 @@ void DodGC_MohaaLevelInit( void )
 	b.fade = M_Fade;
 	b.set_cvar = M_SetCvar;
 	b.player_lock = M_PlayerLock;
+	b.player_stance = M_PlayerStance;
 	b.place_player = M_PlacePlayer;
 	b.view = M_View;
 	b.hud = M_Hud;

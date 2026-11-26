@@ -5,7 +5,6 @@
 #include "ammohistory.h"
 
 #include <math.h>
-#include <stdlib.h>
 
 int __MsgFunc_DodHud( const char *pszName, int iSize, void *pbuf )
 {
@@ -44,12 +43,15 @@ void CHudDod::InitState( void )
 	if( m_pCvar )
 		return;	/* Init after InitState: already registered */
 	memset( &m_state, 0, sizeof( m_state ) );
-	ClearMohaaHud();
+	memset( m_mohaaHud, 0, sizeof( m_mohaaHud ) );
+	memset( m_hMohaaHudShader, 0, sizeof( m_hMohaaHudShader ) );
+	memset( m_mohaaHudShaderTried, 0, sizeof( m_mohaaHudShaderTried ) );
 	memset( m_mohaaCompassTarget, 0, sizeof( m_mohaaCompassTarget ) );
 	m_mohaaCompassHasTarget = 0;
 	m_mohaaCompassTried = 0;
 	m_flMohaaHintUntil = 0.0f;
 	m_hMohaaCompassBack = m_hMohaaCompassFace = m_hMohaaCompassNeedle = m_hMohaaCompassObjective = 0;
+	memset( m_szMohaaHudShader, 0, sizeof( m_szMohaaHudShader ) );
 	m_flLastUpdate = 0.0f;
 	m_flTimerBase = 0.0f;
 	m_fHaveState = 0;
@@ -109,14 +111,8 @@ int CHudDod::VidInit( void )
 	m_fSheetTried = 0;
 	m_mohaaCompassTried = 0;
 	m_hMohaaCompassBack = m_hMohaaCompassFace = m_hMohaaCompassNeedle = m_hMohaaCompassObjective = 0;
-	for( i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++ )
-	{
-		if( m_mohaaHud[i] )
-		{
-			m_mohaaHud[i]->shader = 0;
-			m_mohaaHud[i]->shader_tried = 0;
-		}
-	}
+	memset( m_hMohaaHudShader, 0, sizeof( m_hMohaaHudShader ) );
+	memset( m_mohaaHudShaderTried, 0, sizeof( m_mohaaHudShaderTried ) );
 	return 1;
 }
 
@@ -129,16 +125,14 @@ int CHudDod::MsgFunc_MohaaHudDraw( const char *pszName, int iSize, void *pbuf )
 	BEGIN_READ( pbuf, iSize );
 	index = READ_BYTE();
 	if( index == 255 ) {
-		ClearMohaaHud();
+		memset( m_mohaaHud, 0, sizeof( m_mohaaHud ) );
+		memset( m_mohaaHudShaderTried, 0, sizeof( m_mohaaHudShaderTried ) );
+		memset( m_szMohaaHudShader, 0, sizeof( m_szMohaaHudShader ) );
 		return 1;
 	}
 	if( index < 0 || index >= DOD_MOHAA_HUD_DRAW_COUNT )
 		return 1;
-	if( !m_mohaaHud[index] )
-		m_mohaaHud[index] = (MohaaHudSlot *)calloc( 1, sizeof( *m_mohaaHud[index] ) );
-	if( !m_mohaaHud[index] )
-		return 1;
-	d = &m_mohaaHud[index]->draw;
+	d = &m_mohaaHud[index];
 	d->x = READ_COORD(); d->y = READ_COORD(); d->w = READ_COORD(); d->h = READ_COORD();
 	d->r = READ_BYTE() / 255.0f; d->g = READ_BYTE() / 255.0f;
 	d->b = READ_BYTE() / 255.0f; d->a = READ_BYTE() / 255.0f;
@@ -151,23 +145,13 @@ int CHudDod::MsgFunc_MohaaHudDraw( const char *pszName, int iSize, void *pbuf )
 	d->shader[sizeof( d->shader ) - 1] = 0;
 	if( index == DOD_MOHAA_HUD_HINT_INDEX )
 		m_flMohaaHintUntil = d->text[0] && d->a > 0.0f ? gHUD.m_flTime + 5.0f : 0.0f;
-	if( strcmp( m_mohaaHud[index]->shader_name, d->shader )) {
-		strncpy( m_mohaaHud[index]->shader_name, d->shader, sizeof( m_mohaaHud[index]->shader_name ) - 1 );
-		m_mohaaHud[index]->shader_name[sizeof( m_mohaaHud[index]->shader_name ) - 1] = 0;
-		m_mohaaHud[index]->shader_tried = 0;
-		m_mohaaHud[index]->shader = 0;
+	if( strcmp( m_szMohaaHudShader[index], d->shader )) {
+		strncpy( m_szMohaaHudShader[index], d->shader, sizeof( m_szMohaaHudShader[index] ) - 1 );
+		m_szMohaaHudShader[index][sizeof( m_szMohaaHudShader[index] ) - 1] = 0;
+		m_mohaaHudShaderTried[index] = 0;
+		m_hMohaaHudShader[index] = 0;
 	}
 	return 1;
-}
-
-void CHudDod::ClearMohaaHud( void )
-{
-	int i;
-	for( i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++ )
-	{
-		free( m_mohaaHud[i] );
-		m_mohaaHud[i] = NULL;
-	}
 }
 
 int CHudDod::MsgFunc_MohaaCompass( const char *pszName, int iSize, void *pbuf )
@@ -775,10 +759,10 @@ int CHudDod::DrawMohaa( float flTime )
 	while( yaw < 0.0f ) yaw += 360.0f;
 	while( yaw >= 360.0f ) yaw -= 360.0f;
 	{
-		const int x = -(int)( 10.0f * screen_w / 320.0f + 0.5f );
+		const int x = -(int)( 24.0f * screen_w / 320.0f + 0.5f );
 		const int y = (int)( 3.0f * screen_h / 240.0f + 0.5f );
-		const int width = (int)( 48.0f * screen_w / 320.0f + 0.5f );
-		const int height = (int)( 48.0f * screen_h / 240.0f + 0.5f );
+		const int width = (int)( 55.0f * screen_w / 320.0f + 0.5f );
+		const int height = (int)( 55.0f * screen_h / 240.0f + 0.5f );
 		mohaa_draw_compass_layer( m_hMohaaCompassBack, 0, x, y, width, height );
 		mohaa_draw_compass_layer( m_hMohaaCompassFace, mohaa_frame16( yaw ), x, y, width, height );
 		if( m_hMohaaCompassObjective && m_mohaaCompassHasTarget )
@@ -799,14 +783,10 @@ int CHudDod::DrawMohaa( float flTime )
 	/* Scripted shader cards (the gas-mask overlay, for example) sit above the compass. */
 	for( i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++ )
 	{
-		MohaaHudSlot *slot = m_mohaaHud[i];
-		DodMohaaHudDraw *d;
-		if( !slot )
-			continue;
-		d = &slot->draw;
+		DodMohaaHudDraw *d = &m_mohaaHud[i];
 		if( !d->shader[0] || d->a <= 0.0f )
 			continue;
-		if( !slot->shader_tried )
+		if( !m_mohaaHudShaderTried[i] )
 		{
 			char sprite[96], stem[64];
 			const char *base = strrchr( d->shader, '/' );
@@ -815,14 +795,14 @@ int CHudDod::DrawMohaa( float flTime )
 			strncpy( stem, base, sizeof( stem ) - 1 ); stem[sizeof( stem ) - 1] = 0;
 			ext = strrchr( stem, '.' ); if( ext ) ((char *)ext)[0] = 0;
 			snprintf( sprite, sizeof( sprite ), "sprites/mohaa/%s.spr", stem );
-			slot->shader = SPR_Load( sprite );
-			slot->shader_tried = 1;
+			m_hMohaaHudShader[i] = SPR_Load( sprite );
+			m_mohaaHudShaderTried[i] = 1;
 		}
-		if( slot->shader )
+		if( m_hMohaaHudShader[i] )
 		{
 			const float sx = d->virtual_size ? screen_w / 640.0f : 1.0f;
 			const float sy = d->virtual_size ? screen_h / 480.0f : 1.0f;
-			const int sw = SPR_Width( slot->shader, 0 ), sh = SPR_Height( slot->shader, 0 );
+			const int sw = SPR_Width( m_hMohaaHudShader[i], 0 ), sh = SPR_Height( m_hMohaaHudShader[i], 0 );
 			const int w = d->w > 0.0f ? (int)( d->w * sx + 0.5f ) : sw;
 			const int h = d->h > 0.0f ? (int)( d->h * sy + 0.5f ) : sh;
 			int x = (int)( d->x * sx + 0.5f ), y = (int)( d->y * sy + 0.5f );
@@ -831,7 +811,7 @@ int CHudDod::DrawMohaa( float flTime )
 			else if( d->align_x == DOD_MOHAA_HUD_ALIGN_RIGHT ) x += screen_w - w;
 			if( d->align_y == DOD_MOHAA_HUD_ALIGN_MIDDLE ) y += screen_h / 2 - h / 2;
 			else if( d->align_y == DOD_MOHAA_HUD_ALIGN_BOTTOM ) y += screen_h - h;
-			SPR_Set( slot->shader, (int)( d->r * d->a * 255.0f ),
+			SPR_Set( m_hMohaaHudShader[i], (int)( d->r * d->a * 255.0f ),
 				(int)( d->g * d->a * 255.0f ), (int)( d->b * d->a * 255.0f ) );
 			gEngfuncs.pfnSPR_DrawGeneric( 0, x, y, &rc, 0, 0, w, h );
 		}
@@ -840,20 +820,14 @@ int CHudDod::DrawMohaa( float flTime )
 	/* Retail huddraw text supports independent slots, alignment, RGB and fade alpha. */
 	for( i = 0; i < DOD_MOHAA_HUD_DRAW_COUNT; i++ )
 	{
-		MohaaHudSlot *slot = m_mohaaHud[i];
-		DodMohaaHudDraw *d;
+		DodMohaaHudDraw *d = &m_mohaaHud[i];
 		char text[DOD_MOHAA_HUD_TEXT];
 		char *line;
-		float sx, sy;
+		const float sx = d->virtual_size ? screen_w / 640.0f : 1.0f;
+		const float sy = d->virtual_size ? screen_h / 480.0f : 1.0f;
 		int y_anchor, y, line_no = 0;
-		float draw_alpha;
+		float draw_alpha = d->a;
 		int cr, cg, cb;
-		if( !slot )
-			continue;
-		d = &slot->draw;
-		sx = d->virtual_size ? screen_w / 640.0f : 1.0f;
-		sy = d->virtual_size ? screen_h / 480.0f : 1.0f;
-		draw_alpha = d->a;
 		if( !d->text[0] || d->a <= 0.0f )
 			continue;
 		if( i == DOD_MOHAA_HUD_HINT_INDEX )

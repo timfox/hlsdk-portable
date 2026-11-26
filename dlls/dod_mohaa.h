@@ -43,6 +43,7 @@ enum {
 /* HUD parts a cutscene hides: ALL is MOHAA's "drawhud 0"; WEAPON (crosshair, ammo, view model) goes while the
    player is locked into a scripted ride. */
 enum { DOD_MOHAA_HUD_ALL = 1, DOD_MOHAA_HUD_WEAPON = 2 };
+enum { DOD_MOHAA_STANCE_STAND = 0, DOD_MOHAA_STANCE_CROUCH = 1 };
 enum { DOD_MOHAA_PRINT_CONSOLE = 0, DOD_MOHAA_PRINT_HUD = 1, DOD_MOHAA_PRINT_CENTER = 2, DOD_MOHAA_PRINT_ERROR = 3 };
 
 /* Entity ids are opaque to this file: the backend packs edict index and serial so a
@@ -59,6 +60,11 @@ typedef struct DodMohaaBackend {
 	void (*set_vec)(uint32_t id, int what, const float v[3]);
 	float (*get_health)(uint32_t id);
 	void (*set_health)(uint32_t id, float health);
+	/* Set a retail MOHAA player ammo pool (rifle, smg, pistol, mg, heavy, grenade). */
+	void (*set_ammo)(uint32_t id, const char *category, int amount);
+	void (*give_item)(uint32_t id, const char *tiki);
+	void (*take_all)(uint32_t id);
+	void (*use_weapon_class)(uint32_t id, const char *weapon_class);
 	const char *(*get_str)(uint32_t id, int what);
 	void (*set_targetname)(uint32_t id, const char *name);
 	void (*set_flag)(uint32_t id, int flag, int on);
@@ -100,6 +106,8 @@ typedef struct DodMohaaBackend {
 	   with the player free. */
 	/* physics_off / freezeplayer: the player stops moving under their own control (they can still look) */
 	void (*player_lock)(uint32_t id, int locked);
+	/* forcelegsstate: apply the retail standing or crouch-idle player stance, including hull and eye height. */
+	void (*player_stance)(uint32_t id, int stance);
 	/* Put the player at pos (GoldSrc units): pos is where their eyes go when eye is 1, their feet when 0. */
 	void (*place_player)(uint32_t id, const float pos[3], int eye);
 	/* Turn the player's view: to angles when add is 0, by angles[1] degrees of yaw when 1 (their own look stays). */
