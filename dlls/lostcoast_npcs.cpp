@@ -1936,11 +1936,15 @@ void CLCCannon::CannonThink( void )
 // lc_squad the template's name. For now he appears and stands at idle:
 // his AI is the next step.
 //=========================================================
+// Weapon_SMG1.NPC_Single (game_sounds_weapons.txt): volume 0.7, pitch
+// 95-105, SNDLVL_GUNFIRE (140 dB: attenuation 20 / (140 - 50))
+#define LC_SMG_SHOT	"weapons/smg1/npc_smg1_fire1.wav"
+
 class CLCSoldier : public CBaseAnimating
 {
 public:
 	void Spawn( void );
-	void Precache( void ) { PRECACHE_MODEL( STRING( pev->model )); }
+	void Precache( void ) { PRECACHE_MODEL( STRING( pev->model )); PRECACHE_SOUND( LC_SMG_SHOT ); }
 	void KeyValue( KeyValueData *pkvd );
 	void EXPORT SoldierThink( void );
 	int ObjectCaps( void ) { return FCAP_DONT_SAVE; }
@@ -2010,8 +2014,8 @@ void CLCSoldier::SoldierThink( void )
 		return;
 	}
 
-	if( m_flTest > 0 && gpGlobals->time >= m_flTest )
-		m_spawn.pending = TRUE;
+	if( !m_bHaveSpawn || ( m_flTest > 0 && gpGlobals->time >= m_flTest ))
+		m_spawn.pending = TRUE; // (made by his squad's monster_lc_squad: out at once)
 	else if( m_bHaveSpawn && pl && !m_spawn.done && !m_spawn.pending && LC_CueWatch( &m_spawn, pl ))
 		return; // timed out: his squad stays in the template
 	if( !m_spawn.pending )
@@ -2021,14 +2025,6 @@ void CLCSoldier::SoldierThink( void )
 	pev->solid = SOLID_BBOX;
 	pev->takedamage = DAMAGE_YES;
 	pev->flags |= FL_MONSTER;
-	// A probe of the fight with nobody at the controls: the player is put
-	// where the squad's trigger would have caught him.
-	static BOOL s_placed;
-	// (the cliff path's first squad, soldier_set_3, the one a player meets first)
-	if( m_flTest > 0 && pl && m_bHaveSpawn && !s_placed && !FStringNull( m_iszSquad )
-		&& strstr( STRING( m_iszSquad ), "set_3" ) && ( s_placed = TRUE ))
-		UTIL_SetOrigin( pl->pev, Vector(( m_spawn.box[0] + m_spawn.box[3] ) * 0.5f,
-			( m_spawn.box[1] + m_spawn.box[4] ) * 0.5f, m_spawn.box[2] + 36.0f ));
 	UTIL_SetOrigin( pev, pev->origin );
 	pev->animtime = gpGlobals->time;
 	ALERT( at_console, "Lost Coast: soldier of %s spawns at %.0f %.0f %.0f\n",
@@ -2089,6 +2085,7 @@ void CLCSoldier::Fight( CBaseEntity *pl, float interval )
 
 			m_flNextShot = gpGlobals->time + 0.075f; // the SMG1's cycle
 			pev->effects |= EF_MUZZLEFLASH;
+			EMIT_SOUND_DYN( ENT( pev ), CHAN_WEAPON, LC_SMG_SHOT, 0.7f, 20.0f / 90.0f, 0, RANDOM_LONG( 95, 105 ));
 			FireBullets( 1, eye, dir, VECTOR_CONE_5DEGREES, 2048, BULLET_MONSTER_MP5, 2, 3, pev );
 		}
 		return;
@@ -2133,4 +2130,106 @@ void CLCSoldier::Killed( entvars_t *pevAttacker, int iGib )
 	Seq( "dead", TRUE );
 	pev->framerate = 0;
 	ALERT( at_console, "Lost Coast: soldier at %.0f %.0f %.0f is down\n", pev->origin.x, pev->origin.y, pev->origin.z );
+}
+
+//=========================================================
+// monster_lc_squad: one point_template squad of Combine soldiers, waiting
+// for the trigger that ForceSpawns it (lc_spawn, as the fisherman's
+// lc_cueN). Its soldiers (lc_soldiers "x y z yaw;..." with the template's
+// model) are only made then: twelve soldiers standing hidden from the map's
+// start took the last few KB of heap the fisherman's voice lines open with.
+//=========================================================
+#define LC_SQUAD_MAX	4
+
+class CLCSquad : public CBaseEntity
+{
+public:
+	void Spawn( void );
+	void Precache( void ) { if( !FStringNull( pev->model )) PRECACHE_MODEL( STRING( pev->model )); }
+	void KeyValue( KeyValueData *pkvd );
+	void EXPORT SquadThink( void );
+	int ObjectCaps( void ) { return FCAP_DONT_SAVE; }
+private:
+	lc_cue_t	m_spawn;
+	BOOL		m_bHaveSpawn;
+	float		m_sol[LC_SQUAD_MAX][4];
+	int		m_nSol;
+	float		m_flTest;
+};
+LINK_ENTITY_TO_CLASS( monster_lc_squad, CLCSquad )
+
+void CLCSquad::KeyValue( KeyValueData *pkvd )
+{
+	if( FStrEq( pkvd->szKeyName, "lc_spawn" ))
+	{
+		m_bHaveSpawn = LC_ParseCue( &m_spawn, pkvd->szValue, NULL, 0 );
+		pkvd->fHandled = TRUE;
+	}
+	else if( FStrEq( pkvd->szKeyName, "lc_soldiers" ))
+	{
+		const char *p = pkvd->szValue;
+		int n;
+
+		for( m_nSol = 0; m_nSol < LC_SQUAD_MAX && sscanf( p, " %f %f %f %f%n", &m_sol[m_nSol][0], &m_sol[m_nSol][1],
+			&m_sol[m_nSol][2], &m_sol[m_nSol][3], &n ) == 4; m_nSol++ )
+		{
+			p += n;
+			while( *p == ';' || *p == ' ' )
+				p++;
+		}
+		pkvd->fHandled = TRUE;
+	}
+	else
+		CBaseEntity::KeyValue( pkvd );
+}
+
+void CLCSquad::Spawn( void )
+{
+	Precache();
+	pev->solid = SOLID_NOT;
+	pev->movetype = MOVETYPE_NONE;
+	pev->effects |= EF_NODRAW;
+	pev->modelindex = 0;
+	m_flTest = LC_BootSwitch( "lcsquadtest" ) ? gpGlobals->time + 3.0f : 0.0f;
+	SetThink( &CLCSquad::SquadThink );
+	pev->nextthink = gpGlobals->time + 0.2f;
+}
+
+void CLCSquad::SquadThink( void )
+{
+	CBaseEntity *pl = UTIL_PlayerByIndex( 1 );
+
+	pev->nextthink = gpGlobals->time + 0.2f;
+	if( m_flTest > 0 && gpGlobals->time >= m_flTest )
+		m_spawn.pending = TRUE;
+	else if( m_bHaveSpawn && pl && !m_spawn.done && !m_spawn.pending && LC_CueWatch( &m_spawn, pl ))
+	{
+		UTIL_Remove( this ); // timed out: the squad stays in its template
+		return;
+	}
+	if( !m_spawn.pending )
+		return;
+	// A probe of the fight with nobody at the controls: the player is put
+	// where the first squad a player meets (soldier_set_3) would catch him.
+	if( m_flTest > 0 && pl && m_bHaveSpawn && strstr( STRING( pev->targetname ), "set_3" ))
+		UTIL_SetOrigin( pl->pev, Vector(( m_spawn.box[0] + m_spawn.box[3] ) * 0.5f,
+			( m_spawn.box[1] + m_spawn.box[4] ) * 0.5f, m_spawn.box[2] + 36.0f ));
+	for( int i = 0; i < m_nSol; i++ )
+	{
+		edict_t *e = CREATE_NAMED_ENTITY( MAKE_STRING( "monster_lc_soldier" ));
+
+		if( FNullEnt( e ))
+			break;
+		e->v.model = pev->model;
+		e->v.origin = Vector( m_sol[i][0], m_sol[i][1], m_sol[i][2] );
+		e->v.angles = Vector( 0, m_sol[i][3], 0 );
+		KeyValueData kvd;
+		kvd.szClassName = (char *)"monster_lc_soldier";
+		kvd.szKeyName = (char *)"lc_squad";
+		kvd.szValue = (char *)STRING( pev->targetname );
+		kvd.fHandled = FALSE;
+		DispatchKeyValue( e, &kvd );
+		DispatchSpawn( e );
+	}
+	UTIL_Remove( this );
 }
