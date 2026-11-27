@@ -304,6 +304,13 @@ void CLCSeagull::GullThink( void )
 #define LC_MAX_NODES	448	// the map has 438 (the route search keeps 11 bytes a node)
 #define LC_MAX_LINKS	4096
 #define LC_MAX_ROUTE	64
+// How long a voice line takes from EMIT_SOUND to the speaker on the
+// GameCube: the disc stream opens the file and reads its header on the next
+// two mixes, and the mixer paints ahead of the DMA (measured in Dolphin,
+// 73 to 194 ms, typically 140). Source starts a scene's speak events early
+// by its own sound latency (CChoreoScene::SetSoundFileStartupLatency) so the
+// line is heard at its time in the scene; so do we.
+#define LC_SPEAK_LEAD	0.14f
 #define LC_MAX_CUES	4	// the map's other triggers of his scenes (2: the cliff shouts)
 
 enum { LCE_SPEAK, LCE_LOOKAT, LCE_FACE, LCE_MOVETO, LCE_GESTURE, LCE_FLEX, LCE_SEQUENCE, LCE_HINGE, LCE_BODY };
@@ -1253,7 +1260,7 @@ void CLCFisherman::RunScene( float interval )
 	{
 		lc_event_t *ev = &sc->ev[i];
 
-		if( t < ev->t0 )
+		if( t < ev->t0 - ( ev->type == LCE_SPEAK ? LC_SPEAK_LEAD : 0.0f ))
 			continue;
 		switch( ev->type )
 		{
@@ -1683,7 +1690,7 @@ void CLCFisherman::FishThink( void )
 				{
 					lc_event_t *ev = &m_pScene->ev[i];
 
-					if( t >= ev->t0 && !ev->started )
+					if( t >= ev->t0 - ( ev->type == LCE_SPEAK ? LC_SPEAK_LEAD : 0.0f ) && !ev->started )
 					{
 						ev->started = 1;
 						if( ev->type == LCE_GESTURE )
@@ -1706,6 +1713,19 @@ void CLCFisherman::FishThink( void )
 		break;
 	}
 	UpdateLook( interval );
+	// Think again when the scene's next event is due rather than up to a
+	// tenth of a second after it (his lines came in late by that much).
+	if( m_pScene )
+	{
+		for( int i = 0; i < m_pScene->n; i++ )
+		{
+			const lc_event_t *ev = &m_pScene->ev[i];
+			float due = m_flSceneStart + ev->t0 - ( ev->type == LCE_SPEAK ? LC_SPEAK_LEAD : 0.0f );
+
+			if( !ev->started && due > gpGlobals->time && due < pev->nextthink )
+				pev->nextthink = due;
+		}
+	}
 	{
 		static int logs;
 		static float next;
