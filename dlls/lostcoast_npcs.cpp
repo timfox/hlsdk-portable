@@ -1939,6 +1939,11 @@ void CLCCannon::CannonThink( void )
 // Weapon_SMG1.NPC_Single (game_sounds_weapons.txt): volume 0.7, pitch
 // 95-105, SNDLVL_GUNFIRE (140 dB: attenuation 20 / (140 - 50))
 #define LC_SMG_SHOT	"weapons/smg1/npc_smg1_fire1.wav"
+#if XASH_GAMECUBE
+// The engine's muzzle flash temp entity (cl_tent.c R_MuzzleFlash, HL2's
+// effects/muzzleflash1-3 baked as its sprites); weak: an engine without it links.
+extern "C" void GC_MuzzleFlash( const float *pos, int type ) __attribute__(( weak ));
+#endif
 
 class CLCSoldier : public CBaseAnimating
 {
@@ -2085,6 +2090,16 @@ void CLCSoldier::Fight( CBaseEntity *pl, float interval )
 
 			m_flNextShot = gpGlobals->time + 0.075f; // the SMG1's cycle
 			pev->effects |= EF_MUZZLEFLASH;
+			// From the SMG's own muzzle (the bake carries its "muzzle"
+			// attachment onto his hand), as Source fires and flashes there.
+			Vector muzzle, ang;
+			GetAttachment( 0, muzzle, ang );
+			if(( muzzle - pev->origin ).Length() < 96.0f )
+				eye = muzzle;
+#if XASH_GAMECUBE
+			if( GC_MuzzleFlash )
+				GC_MuzzleFlash( eye, RANDOM_LONG( 0, 2 ) + 30 ); // 64 texels at 0.3: 19 units
+#endif
 			EMIT_SOUND_DYN( ENT( pev ), CHAN_WEAPON, LC_SMG_SHOT, 0.7f, 20.0f / 90.0f, 0, RANDOM_LONG( 95, 105 ));
 			FireBullets( 1, eye, dir, VECTOR_CONE_5DEGREES, 2048, BULLET_MONSTER_MP5, 2, 3, pev );
 		}
